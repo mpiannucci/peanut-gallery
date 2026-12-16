@@ -94,8 +94,7 @@ struct ThumbnailView: View {
                 if let shown { Image(decorative: shown, scale: 1).resizable().scaledToFill() }
             }
             .clipped()
-            .task(id: source?.id) {
-                image = nil
+            .task(id: source) {
                 guard let source else { return }
                 let loaded = await library.images.preview(for: source, size: .grid)
                 if !Task.isCancelled { image = loaded }

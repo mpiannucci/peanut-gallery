@@ -54,7 +54,9 @@ enum FileCopier {
 /// Hands out filenames that never collide. Cards routinely repeat names across folders
 /// (`100NIKON/DSC_0001`, `101NIKON/DSC_0001`), and APFS volumes may ignore case.
 struct UniqueNamer {
-    private var usedStems: Set<String> = []
+    private var usedStems: Set<String>
+
+    init(existing stems: [String] = []) { usedStems = Set(stems.map { $0.lowercased() }) }
 
     mutating func uniqueStem(for stem: String) -> String {
         var candidate = stem

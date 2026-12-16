@@ -71,21 +71,19 @@ struct RawSampleTests {
     }()
 
     @Test(.enabled(if: !samples.isEmpty, "Run scripts/fetch-raw-samples.sh"), arguments: samples)
-    func decodesAndExportsNikonRaw(_ url: URL) throws {
+    func decodesAndExportsNikonRaw(_ url: URL) async throws {
         let metadata = PhotoMetadata(contentsOf: url)
         #expect(metadata.cameraModel?.hasPrefix("NIKON D") == true)
         #expect(metadata.capturedAt != nil)
         #expect(metadata.exifSummary?.contains("ISO") == true)
 
         let source = ImageSource(id: UUID(), primaryURL: url, pairedJpegURL: nil, thumbnailURL: url, isRaw: true)
-        var preview: CGImage?
-        let previewTime = ContinuousClock().measure { preview = ImageDecoder.preview(for: source, maxPixelSize: 2400) }
+        let preview = await ImageWork.run(.previews) { ImageDecoder.preview(for: source, maxPixelSize: 2400) }
         #expect(try #require(preview).width >= 1200)
-        print("PERF preview", url.lastPathComponent, previewTime)
 
         let output = URL.temporaryDirectory.appending(path: "\(UUID()).jpg")
         defer { try? FileManager.default.removeItem(at: output) }
-        #expect(PhotoExporter.renderJPEG(from: url, to: output))
+        #expect(await ImageWork.run(.renders) { PhotoExporter.renderJPEG(from: source, to: output) })
         let exported = PhotoMetadata(contentsOf: output)
         #expect(exported.pixelWidth == metadata.pixelWidth)
         #expect(exported.pixelHeight == metadata.pixelHeight)

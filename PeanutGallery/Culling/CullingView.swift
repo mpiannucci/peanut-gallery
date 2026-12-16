@@ -2,7 +2,7 @@ import SwiftUI
 
 struct CullingView: View {
     enum Exit {
-        case exportKeepers, purgeDiscarded
+        case exportKeepers, purgeDiscarded, copyKept
     }
 
     private struct DepartingCard: Identifiable {
@@ -26,6 +26,11 @@ struct CullingView: View {
     @State private var keepCount = 0
     @State private var discardCount = 0
     @State private var undoCount = 0
+    @State private var editing: Shot?
+    @State private var isShowingBurst = false
+    @AppStorage(BurstGrouper.enabledKey) private var groupsBursts = true
+    @AppStorage(SharpnessAnalyzer.enabledKey) private var showsSharpness = true
+    @AppStorage(ReviewTipsView.seenKey) private var hasSeenTips = false
 
     init(session: ImportSession, shots: [Shot], startingAt shotID: UUID?, onExit: @escaping (Exit) -> Void) {
         self.session = session
@@ -42,6 +47,7 @@ struct CullingView: View {
                         metrics: session.metrics,
                         canUndo: deck.canUndo,
                         onContinue: { deck.restart(with: session.sortedShots.filter { $0.status == .unreviewed }) },
+                        onCopyKept: { exit(.copyKept) },
                         onExport: { exit(.exportKeepers) },
                         onPurge: { exit(.purgeDiscarded) },
                         onUndo: { undo(width: proxy.size.width) },
@@ -57,7 +63,10 @@ struct CullingView: View {
                     }
                 }
                 if showsHUD && !isZoomed && !deck.isFinished {
-                    hud(width: proxy.size.width).transition(.opacity).zIndex(3)
+                    hud(width: proxy.size.width).transition(.opacity).zIndex(3).accessibilityHidden(!hasSeenTips)
+                }
+                if !hasSeenTips {
+                    ReviewTipsView { withAnimation { hasSeenTips = true } }.transition(.opacity).zIndex(4)
                 }
                 CullingKeyCommands { handle($0, width: proxy.size.width) }
                     .allowsHitTesting(false)
@@ -71,6 +80,14 @@ struct CullingView: View {
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.7), trigger: discardCount)
         .sensoryFeedback(.impact(weight: .light, intensity: 0.5), trigger: undoCount)
         .onChange(of: deck.index, initial: true) { prewarm() }
+        .fullScreenCover(isPresented: $isShowingBurst) {
+            if let burst = deck.currentBurst {
+                BurstView(shots: burst, startingAt: deck.current?.id) { deck.decide($0) }
+            }
+        }
+        .fullScreenCover(item: $editing) { shot in
+            if let source = library.imageSource(for: shot) { EditorView(shot: shot, source: source) }
+        }
         .onDisappear { try? library.context.save() }
     }
 
@@ -99,7 +116,7 @@ struct CullingView: View {
             .modifier(CardOffset(offset: isTop ? drag : .zero, width: width))
             .scaleEffect(isTop ? 1 : 0.95 + 0.05 * progress)
             .allowsHitTesting(isTop)
-            .accessibilityHidden(!isTop)
+            .accessibilityHidden(!isTop || !hasSeenTips)
             .zIndex(isTop ? 1 : 0)
         }
     }
@@ -162,12 +179,24 @@ struct CullingView: View {
                     .background(.ultraThinMaterial, in: .capsule)
                     .accessibilityLabel("Photo \(deck.index + 1) of \(deck.shots.count)")
             }
+            if groupsBursts, let burst = deck.currentBurst, let shot = deck.current {
+                let position = (burst.firstIndex { $0.id == shot.id } ?? 0) + 1
+                Button { isShowingBurst = true } label: {
+                    Label("Burst \(position) of \(burst.count)", systemImage: "square.stack.3d.down.right")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14).frame(height: 36)
+                        .background(.ultraThinMaterial, in: .capsule)
+                        .frame(minHeight: 44)
+                }
+                .accessibilityHint("Shows the whole burst")
+            }
             Spacer()
-            HStack(spacing: 28) {
+            HStack(spacing: 20) {
                 CullButton("Discard", systemImage: "xmark", color: .discard) { decide(.discarded) }
                 CullButton("Undo", systemImage: "arrow.uturn.backward", color: .white, size: 52) { undo(width: width) }
                     .disabled(!deck.canUndo)
                     .opacity(deck.canUndo ? 1 : 0.4)
+                CullButton("Edit", systemImage: "slider.horizontal.3", color: .white, size: 52) { editing = deck.current }
                 CullButton("Keep", systemImage: "checkmark", color: .keep) { decide(.kept) }
             }
         }
@@ -191,15 +220,21 @@ struct CullingView: View {
                 Text(exif).font(.caption).monospacedDigit().foregroundStyle(.white.opacity(0.75))
                     .lineLimit(1).minimumScaleFactor(0.7)
             }
+            if showsSharpness, SharpnessAnalyzer.isSoft(shot.sharpness) {
+                Label("May be soft", systemImage: "camera.metering.unknown")
+                    .font(.caption.weight(.semibold)).foregroundStyle(Color.sunshine)
+            }
         }
         .shadow(color: .black, radius: 4)
     }
 
     private func handle(_ command: CullingCommand, width: CGFloat) {
+        guard hasSeenTips else { return }
         switch command {
         case .keep: decide(.kept)
         case .discard: decide(.discarded)
         case .undo: undo(width: width)
+        case .edit: editing = deck.current
         case .toggleZoom: if !deck.isFinished { zoomToggle += 1 }
         }
     }
@@ -207,7 +242,8 @@ struct CullingView: View {
 
 // MARK: - Card pieces
 
-private struct DeckCard: View {
+/// A zoomable photo that loads full resolution when zoomed in.
+struct DeckCard: View {
     let shot: Shot
     let source: ImageSource?
     let isTop: Bool
@@ -227,9 +263,9 @@ private struct DeckCard: View {
         ZStack {
             Color.black
             ZoomablePhotoView(
-                preview: preview ?? library.images.cached(shot.id, size: .deck),
+                preview: preview ?? library.images.cached(shot.id, size: .deck) ?? library.images.cached(shot.id, size: .grid),
                 fullResolution: fullResolution,
-                pixelWidth: shot.pixelWidth,
+                pixelWidth: shot.pixelWidth.map { Int(Double($0) * (source?.recipe?.crop?.width ?? 1)) },
                 zoomToggle: zoomToggle,
                 onTap: onTap,
                 onZoomChanged: {
@@ -255,8 +291,9 @@ private struct DeckCard: View {
             }
         }
         .ignoresSafeArea()
-        .task {
+        .task(id: source) {
             guard let source else { return }
+            fullResolution = nil
             preview = await library.images.preview(for: source, size: .deck)
             didFail = preview == nil
         }

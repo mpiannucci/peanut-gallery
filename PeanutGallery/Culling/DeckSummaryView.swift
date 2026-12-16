@@ -4,6 +4,7 @@ struct DeckSummaryView: View {
     let metrics: SessionMetrics
     let canUndo: Bool
     let onContinue: () -> Void
+    let onCopyKept: () -> Void
     let onExport: () -> Void
     let onPurge: () -> Void
     let onUndo: () -> Void
@@ -18,7 +19,7 @@ struct DeckSummaryView: View {
                     stat(metrics.kept, status: .kept, detail: nil)
                     stat(
                         metrics.discarded, status: .discarded,
-                        detail: metrics.discarded > 0 ? "\(metrics.reclaimableDiscardedBytes.formattedBytes) to reclaim" : nil
+                        detail: metrics.reclaimableDiscardedBytes > 0 ? "\(metrics.reclaimableDiscardedBytes.formattedBytes) to reclaim" : nil
                     )
                 }
                 VStack(spacing: 12) {
@@ -26,12 +27,15 @@ struct DeckSummaryView: View {
                         button("Review \(metrics.unreviewed) Remaining", "rectangle.stack", onContinue)
                             .prominentAction()
                     }
-                    if metrics.kept > 0 {
+                    if metrics.keptOnCard > 0 {
+                        button("Copy Keepers to Device", "sdcard", onCopyKept)
+                            .prominentAction()
+                    } else if metrics.kept > 0 {
                         button("Export Keepers", "square.and.arrow.up", onExport)
                             .prominentAction()
                     }
                     if metrics.discarded > 0 {
-                        button("Delete Discarded", "trash", onPurge).buttonStyle(.bordered).tint(.discard)
+                        button(metrics.discardedFileCount > 0 ? "Delete Discarded" : "Remove Discarded", "trash", onPurge).buttonStyle(.bordered).tint(.discard)
                     }
                     button("Back to Session", "square.grid.2x2", onClose).buttonStyle(.bordered).tint(.white)
                     if canUndo {

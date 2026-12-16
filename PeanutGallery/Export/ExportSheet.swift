@@ -68,10 +68,10 @@ struct ExportSheet: View {
 
     private var options: some View {
         Form {
-            if model.containsRaw {
+            if model.containsRaw || model.containsEdits {
                 Section {
-                    Picker("RAW photos", selection: $model.format) {
-                        Text("JPEG (Full Resolution)").tag(ExportFormat.jpeg)
+                    Picker("Format", selection: $model.format) {
+                        Text(model.containsEdits ? "JPEG with Edits (Full Resolution)" : "JPEG (Full Resolution)").tag(ExportFormat.jpeg)
                         Text("Original File").tag(ExportFormat.original)
                     }
                     .pickerStyle(.inline)
@@ -80,9 +80,11 @@ struct ExportSheet: View {
                         Toggle("Use camera JPEG when available", isOn: $model.preferCameraJpeg)
                     }
                 } header: {
-                    Text("RAW photos")
+                    Text(model.containsEdits ? "RAW and edited photos" : "RAW photos")
                 } footer: {
-                    Text("Photos that aren’t RAW are always exported unchanged.")
+                    Text(model.containsEdits
+                        ? "Original files don’t include your edits. Other photos are always exported unchanged."
+                        : "Photos that aren’t RAW are always exported unchanged.")
                 }
             }
             Section {

@@ -7,6 +7,8 @@ final class ImportSession {
     var title: String
     var createdAt: Date
     var sourceFolderName: String?
+    /// Set while some photos are still being reviewed on the card.
+    var cardBookmark: Data?
     @Relationship(deleteRule: .cascade, inverse: \Shot.session) var shots: [Shot] = []
 
     init(id: UUID = UUID(), title: String, createdAt: Date = .now, sourceFolderName: String? = nil) {
@@ -22,7 +24,7 @@ final class ImportSession {
         shots.map { (order: $0.sortOrder, shot: $0) }.sorted { $0.order < $1.order }.map(\.shot)
     }
 
-    var totalBytesOnDisk: Int64 { shots.reduce(0) { $0 + $1.fileSizeBytes } }
+    var totalBytesOnDisk: Int64 { shots.reduce(0) { $0 + ($1.isOnCard ? 0 : $1.fileSizeBytes) } }
 
     var metrics: SessionMetrics { SessionMetrics(shots) }
 
@@ -39,7 +41,11 @@ struct SessionMetrics: Equatable {
     var kept = 0
     var discarded = 0
     var discardedFileCount = 0
+    /// Kept photos that exist only on this device and have never been exported.
     var unexportedKeptCount = 0
+    var onCard = 0
+    var keptOnCard = 0
+    var keptOnCardBytes: Int64 = 0
     var totalBytesOnDisk: Int64 = 0
     var reclaimableDiscardedBytes: Int64 = 0
 
@@ -47,17 +53,24 @@ struct SessionMetrics: Equatable {
 
     init(_ shots: [Shot]) {
         for shot in shots {
-            let bytes = shot.fileSizeBytes
+            let isOnCard = shot.isOnCard
+            let bytes = isOnCard ? 0 : shot.fileSizeBytes
+            if isOnCard { onCard += 1 }
             totalBytesOnDisk += bytes
             switch shot.status {
             case .unreviewed:
                 unreviewed += 1
             case .kept:
                 kept += 1
-                if shot.exportedAt == nil { unexportedKeptCount += 1 }
+                if isOnCard {
+                    keptOnCard += 1
+                    keptOnCardBytes += shot.fileSizeBytes
+                } else if shot.exportedAt == nil {
+                    unexportedKeptCount += 1
+                }
             case .discarded:
                 discarded += 1
-                discardedFileCount += shot.fileNames.count
+                if !isOnCard { discardedFileCount += shot.fileNames.count }
                 reclaimableDiscardedBytes += bytes
             }
         }

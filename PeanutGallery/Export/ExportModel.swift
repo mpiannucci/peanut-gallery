@@ -16,6 +16,7 @@ final class ExportModel {
     let shots: [Shot]
     let containsRaw: Bool
     let containsPairs: Bool
+    let containsEdits: Bool
     var format = ExportFormat.jpeg
     var preferCameraJpeg = false
     private(set) var phase = Phase.options
@@ -30,7 +31,8 @@ final class ExportModel {
         self.shots = shots
         self.library = library
         containsRaw = shots.contains { $0.mediaKind.isRaw }
-        containsPairs = shots.contains { $0.mediaKind == .rawPlusJpeg }
+        containsPairs = shots.contains { $0.mediaKind == .rawPlusJpeg && $0.editRecipeData == nil }
+        containsEdits = shots.contains { $0.editRecipeData != nil }
     }
 
     var isWorking: Bool {

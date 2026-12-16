@@ -72,7 +72,7 @@ struct ImportSheet: View {
     @ViewBuilder private func ready(_ plan: ImportPlan) -> some View {
         let selection = plan.selection(includingDuplicates: model.includesDuplicates)
         let bytes = selection.reduce(0) { $0 + $1.fileSizeBytes }
-        let shortfall = model.shortfall(for: bytes)
+        let shortfall = model.reviewsOnCard ? nil : model.shortfall(for: bytes)
         if plan.new.isEmpty && plan.duplicates.isEmpty {
             ContentUnavailableView(
                 "No Photos Found", systemImage: "photo.on.rectangle.angled",
@@ -94,9 +94,20 @@ struct ImportSheet: View {
                             .foregroundStyle(.red)
                     }
                 }
+                if model.canReviewOnCard {
+                    Section {
+                        Toggle("Review on the card", isOn: $model.reviewsOnCard)
+                    } footer: {
+                        Text(model.reviewsOnCard
+                            ? "Nothing is copied until you’ve picked your keepers. Leave the card connected while you review."
+                            : "Every photo is copied first, so you can unplug the card and review later.")
+                    }
+                }
                 Section {
                     Button { model.startImport(plan) } label: {
-                        Text("Import \(selection.count) Photos (\(bytes.formattedBytes))")
+                        Text(model.reviewsOnCard
+                            ? "Review \(selection.count) Photos"
+                            : "Import \(selection.count) Photos (\(bytes.formattedBytes))")
                             .frame(maxWidth: .infinity)
                     }
                     .prominentAction()
@@ -120,7 +131,7 @@ struct ImportSheet: View {
         return List {
             Section {
                 Label {
-                    Text("\(summary.wasCancelled ? "Import cancelled. " : "")^[\(summary.importedCount) photo](inflect: true) imported")
+                    Text("\(summary.wasCancelled ? "Import cancelled. " : "")^[\(summary.importedCount) photo](inflect: true) \(summary.isOnCard ? "ready to review" : "imported")")
                 } icon: {
                     Image(systemName: isClean ? "checkmark.circle.fill" : "exclamationmark.circle")
                         .foregroundStyle(isClean ? .green : .orange)

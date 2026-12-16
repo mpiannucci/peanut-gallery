@@ -3,7 +3,7 @@ import ImageIO
 import Photos
 import UniformTypeIdentifiers
 
-/// How to export RAW shots. JPEG and HEIC shots are always exported untouched.
+/// How to export RAW and edited shots. Anything else is always exported untouched.
 enum ExportFormat: String, CaseIterable, Identifiable, Sendable {
     case jpeg, original
     var id: Self { self }
@@ -54,27 +54,31 @@ enum PhotoExporter {
         in directory: URL
     ) async throws -> ExportFiles {
         let source = item.source
-        guard source.isRaw else { return ExportFiles(primary: source.primaryURL) }
+        guard source.isRaw || source.recipe != nil else { return ExportFiles(primary: source.primaryURL) }
         switch format {
         case .original:
             guard let jpeg = source.pairedJpegURL else { return ExportFiles(primary: source.primaryURL) }
             return ExportFiles(primary: jpeg, alternateRaw: source.primaryURL)
         case .jpeg:
-            if preferCameraJpeg, let jpeg = source.pairedJpegURL { return ExportFiles(primary: jpeg) }
+            if preferCameraJpeg, source.recipe == nil, let jpeg = source.pairedJpegURL { return ExportFiles(primary: jpeg) }
             let destination = directory.appending(path: "\(stem).jpg", directoryHint: .notDirectory)
-            guard renderJPEG(from: source.primaryURL, to: destination) else {
+            guard await ImageWork.run(.renders, { renderJPEG(from: source, to: destination) }) else {
                 throw ExportError.renderFailed(item.baseName)
             }
             return ExportFiles(primary: destination)
         }
     }
 
-    static func renderJPEG(from raw: URL, to destination: URL) -> Bool {
+    static func renderJPEG(from source: ImageSource, to destination: URL) -> Bool {
         autoreleasepool {
-            guard let image = ImageDecoder.renderRaw(raw, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) else {
-                return false
+            let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)
+            let rendered = if let recipe = source.recipe {
+                RecipeRenderer.render(source, recipe: recipe, maxPixelSize: nil, colorSpace: colorSpace)
+            } else {
+                ImageDecoder.renderRaw(source.primaryURL, colorSpace: colorSpace)
             }
-            let properties = exportProperties(from: raw, width: image.width, height: image.height)
+            guard let image = rendered else { return false }
+            let properties = exportProperties(from: source.primaryURL, width: image.width, height: image.height)
             return ImageDecoder.writeJPEG(image, to: destination, quality: 0.95, properties: properties)
         }
     }

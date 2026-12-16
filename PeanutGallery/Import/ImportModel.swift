@@ -14,6 +14,12 @@ final class ImportModel: Identifiable {
     private(set) var phase = Phase.scanning(done: 0, total: 0)
     var title = ""
     var includesDuplicates = false
+    /// Leaves photos on the card until they are kept.
+    var reviewsOnCard = false
+
+    var canReviewOnCard: Bool {
+        urls.count == 1 && (try? urls[0].resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+    }
 
     @ObservationIgnored private let urls: [URL]
     @ObservationIgnored private let service: ImportService
@@ -55,6 +61,18 @@ final class ImportModel: Identifiable {
         guard case .ready = phase else { return }
         let candidates = plan.selection(includingDuplicates: includesDuplicates)
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if reviewsOnCard {
+            do {
+                let session = try service.createCardSession(
+                    candidates, folder: urls[0], title: name.isEmpty ? plan.defaultTitle : name
+                )
+                phase = .finished(ImportSummary(session: session, importedCount: candidates.count, isOnCard: true))
+            } catch {
+                phase = .failed(error.localizedDescription)
+            }
+            releaseAccess()
+            return
+        }
         phase = .importing(ImportProgress(total: candidates.count))
         task = Task {
             let activity = LongRunningActivity(name: "Import photos")

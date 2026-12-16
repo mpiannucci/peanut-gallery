@@ -16,6 +16,8 @@ struct SessionsHomeView: View {
     @State private var renaming: ImportSession?
     @State private var deleting: ImportSession?
     @State private var errorMessage: String?
+    @State private var isShowingSettings = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -27,6 +29,9 @@ struct SessionsHomeView: View {
             .navigationTitle("Peanut Gallery")
             .navigationDestination(for: ImportSession.self) { SessionView(session: $0) }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Settings", systemImage: "gearshape") { isShowingSettings = true }
+                }
                 if !sessions.isEmpty {
                     ToolbarItem(placement: .primaryAction) { importMenu }
                 }
@@ -42,6 +47,12 @@ struct SessionsHomeView: View {
             case .success: break
             case .failure(let error): errorMessage = error.localizedDescription
             }
+        }
+        .sheet(isPresented: $isShowingSettings) { SettingsView() }
+        .onChange(of: scenePhase, initial: true) {
+            // Never while a session is open, where photos would vanish mid-review.
+            guard scenePhase == .active, path.isEmpty, importModel == nil else { return }
+            do { try library.purgeExpired(.current()) } catch { errorMessage = error.localizedDescription }
         }
         .sheet(item: $importModel) { model in
             ImportSheet(model: model) { path = [$0] }
@@ -132,7 +143,7 @@ private struct SessionCard: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(session.title).font(.headline).lineLimit(1)
                     Spacer()
-                    Text(metrics.totalBytesOnDisk.formattedBytes)
+                    Text(metrics.onCard > 0 && metrics.totalBytesOnDisk == 0 ? "On card" : metrics.totalBytesOnDisk.formattedBytes)
                         .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
                 }
                 Text("\(metrics.kept) Kept • \(metrics.discarded) Discarded • \(metrics.unreviewed) Left")
@@ -171,6 +182,9 @@ struct DeleteSessionAlert: ViewModifier {
     }
 
     private func message(for metrics: SessionMetrics) -> String {
+        if metrics.onCard > 0 {
+            return "Photos on the card aren’t deleted. Anything copied to this device (\(metrics.totalBytesOnDisk.formattedBytes)) is deleted permanently."
+        }
         let base = "This permanently deletes \(metrics.total) photos and frees \(metrics.totalBytesOnDisk.formattedBytes)."
         guard metrics.unexportedKeptCount > 0 else { return base }
         let count = metrics.unexportedKeptCount

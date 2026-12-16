@@ -9,16 +9,19 @@ import Foundation
 final class CullingDeck {
     private struct Decision {
         let index: Int
-        let previousStatus: TriageStatus
+        /// Every shot changed, with what it was before.
+        let previous: [(index: Int, status: TriageStatus, discardedAt: Date?)]
     }
 
     private(set) var shots: [Shot]
     private(set) var index: Int
     private var history: [Decision] = []
+    private var bursts: [Range<Int>]
 
     init(shots: [Shot], startingAt shotID: UUID? = nil) {
         self.shots = shots
         index = shots.firstIndex { $0.id == shotID } ?? 0
+        bursts = BurstGrouper.ranges(in: shots)
     }
 
     var current: Shot? { shots.indices.contains(index) ? shots[index] : nil }
@@ -33,9 +36,23 @@ final class CullingDeck {
 
     func decide(_ status: TriageStatus) {
         guard let current else { return }
-        history.append(Decision(index: index, previousStatus: current.status))
-        current.status = status
-        index += 1
+        decide([current.id: status])
+    }
+
+    /// The burst around the current shot, if it is part of one.
+    var currentBurst: [Shot]? {
+        bursts.first { $0.contains(index) }.map { Array(shots[$0]) }
+    }
+
+    /// Decides several shots as a single step, then moves past the last of them.
+    func decide(_ decisions: [UUID: TriageStatus]) {
+        let changed = shots.indices.filter { decisions[shots[$0].id] != nil }
+        guard let last = changed.last else { return }
+        history.append(Decision(
+            index: index, previous: changed.map { ($0, shots[$0].status, shots[$0].discardedAt) }
+        ))
+        for position in changed { shots[position].triage(decisions[shots[position].id]!) }
+        index = last + 1
     }
 
     /// Returns the status being undone, or `nil` when there is nothing left to undo.
@@ -43,7 +60,10 @@ final class CullingDeck {
     func undo() -> TriageStatus? {
         guard let last = history.popLast() else { return nil }
         let undone = shots[last.index].status
-        shots[last.index].status = last.previousStatus
+        for item in last.previous {
+            shots[item.index].status = item.status
+            shots[item.index].discardedAt = item.discardedAt
+        }
         index = last.index
         return undone
     }
@@ -53,6 +73,7 @@ final class CullingDeck {
         self.shots = shots
         index = 0
         history = []
+        bursts = BurstGrouper.ranges(in: shots)
     }
 }
 

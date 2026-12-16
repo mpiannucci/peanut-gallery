@@ -85,11 +85,12 @@ final class ZoomingPhotoScrollView: UIScrollView, UIScrollViewDelegate, UIGestur
 
     func setImage(_ image: CGImage?) {
         guard image !== currentImage else { return }
-        let isFirstImage = currentImage == nil
+        let aspect = { (image: CGImage) in Double(image.width) / Double(image.height) }
+        let changesShape = image.flatMap { new in currentImage.map { abs(aspect(new) / aspect($0) - 1) > 0.01 } } ?? true
         currentImage = image
         imageView.image = image.map { UIImage(cgImage: $0) }
         // Swapping a preview for the full-resolution image must not disturb the zoom.
-        if isFirstImage { fittedBounds = .zero }
+        if changesShape { fittedBounds = .zero }
         setNeedsLayout()
     }
 

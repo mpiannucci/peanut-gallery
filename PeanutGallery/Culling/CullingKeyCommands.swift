@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 enum CullingCommand {
-    case keep, discard, undo, toggleZoom
+    case keep, discard, undo, toggleZoom, edit
 }
 
 /// Hardware keyboard shortcuts for the culling deck.
@@ -28,6 +28,7 @@ final class KeyCommandView: UIView {
         ("z", [], .undo),
         ("z", .command, .undo),
         (" ", [], .toggleZoom),
+        ("e", [], .edit),
     ]
 
     override var canBecomeFirstResponder: Bool { true }

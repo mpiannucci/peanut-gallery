@@ -4,16 +4,18 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// The files behind one shot, detached from SwiftData so it can cross actors.
-struct ImageSource: Sendable, Equatable, Identifiable {
+struct ImageSource: Sendable, Hashable, Identifiable {
     let id: UUID
     let primaryURL: URL
     let pairedJpegURL: URL?
     let thumbnailURL: URL
     let isRaw: Bool
+    /// Applied to everything shown or exported. The files themselves are never changed.
+    var recipe: EditRecipe?
 }
 
 enum ImageDecoder {
-    private static let context = CIContext(options: [.cacheIntermediates: false])
+    static let context = CIContext(options: [.cacheIntermediates: false])
 
     /// Tier 1: a downsampled preview that avoids demosaicing whenever possible.
     static func preview(for source: ImageSource, maxPixelSize: Int) -> CGImage? {
@@ -36,6 +38,11 @@ enum ImageDecoder {
 
     /// Tier 2: every pixel, for focus checking.
     static func fullResolution(for source: ImageSource) -> CGImage? {
+        if let recipe = source.recipe {
+            return RecipeRenderer.render(
+                source, recipe: recipe, maxPixelSize: nil, colorSpace: CGColorSpace(name: CGColorSpace.displayP3)
+            )
+        }
         if source.isRaw, let image = renderRaw(source.primaryURL, colorSpace: CGColorSpace(name: CGColorSpace.displayP3)) {
             return image
         }
@@ -45,11 +52,14 @@ enum ImageDecoder {
         return downsample(url, maxPixelSize: max(width, height), allowEmbedded: false)
     }
 
-    /// Renders a RAW file at full size. Milestone 2's edit recipe applies to this `CIImage`.
+    /// Renders an unedited RAW file at full size.
     static func renderRaw(_ url: URL, colorSpace: CGColorSpace?) -> CGImage? {
         autoreleasepool {
             guard let output = CIRAWFilter(imageURL: url)?.outputImage, !output.extent.isInfinite else { return nil }
-            return context.createCGImage(output, from: output.extent, format: .RGBA8, colorSpace: colorSpace)
+            // Not deferred: otherwise it would render later, on whichever thread first draws it.
+            return context.createCGImage(
+                output, from: output.extent, format: .RGBA8, colorSpace: colorSpace, deferred: false
+            )
         }
     }
 

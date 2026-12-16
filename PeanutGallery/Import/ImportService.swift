@@ -16,6 +16,7 @@ struct ImportProgress: Equatable {
 struct ImportSummary {
     var session: ImportSession?
     var importedCount = 0
+    var isOnCard = false
     var failedNames: [String] = []
     var wasCancelled = false
     var ranOutOfSpace = false
@@ -65,8 +66,9 @@ struct ImportService {
 
     func existingFingerprints() throws -> Set<String> {
         var descriptor = FetchDescriptor<Shot>()
-        descriptor.propertiesToFetch = [\.fingerprint]
-        return Set(try context.fetch(descriptor).map(\.fingerprint))
+        descriptor.propertiesToFetch = [\.fingerprint, \.cardDirectory]
+        // Photos still on the card aren't safe on this device yet, so they can be imported.
+        return Set(try context.fetch(descriptor).filter { !$0.isOnCard }.map(\.fingerprint))
     }
 
     /// Copies each candidate and commits it to the session as soon as its files are whole.
@@ -151,7 +153,7 @@ struct ImportService {
         return summary
     }
 
-    private static func isOutOfSpace(_ error: Error) -> Bool {
+    static func isOutOfSpace(_ error: Error) -> Bool {
         if (error as? CocoaError)?.code == .fileWriteOutOfSpace { return true }
         let underlying = (error as NSError).underlyingErrors.first as NSError? ?? error as NSError
         return underlying.domain == NSPOSIXErrorDomain && underlying.code == Int(ENOSPC)

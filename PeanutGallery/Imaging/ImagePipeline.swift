@@ -15,7 +15,7 @@ final class ImagePipeline {
     }
 
     private struct Request: Hashable {
-        let id: UUID
+        let source: ImageSource
         let size: Size
     }
 
@@ -33,11 +33,13 @@ final class ImagePipeline {
 
     func preview(for source: ImageSource, size: Size) async -> CGImage? {
         if let image = cached(source.id, size: size) { return image }
-        let request = Request(id: source.id, size: size)
+        let request = Request(source: source, size: size)
         if let task = inFlight[request] { return await task.value }
 
-        let task = Task.detached(priority: size == .deck ? .userInitiated : .medium) {
-            Self.load(source, size: size)
+        let task = Task {
+            await ImageWork.run(source.recipe == nil ? .previews : .renders, isUrgent: size == .deck) {
+                Self.load(source, size: size)
+            }
         }
         inFlight[request] = task
         let image = await task.value
@@ -56,22 +58,29 @@ final class ImagePipeline {
 
     /// Not cached: one 45MP frame is roughly 180MB, so only the zoomed card may hold it.
     nonisolated func fullResolution(for source: ImageSource) async -> CGImage? {
-        await Task.detached(priority: .userInitiated) { ImageDecoder.fullResolution(for: source) }.value
+        await ImageWork.run(.renders, isUrgent: true) { ImageDecoder.fullResolution(for: source) }
     }
 
     func evict(_ id: UUID) {
         for size in Size.allCases {
             cache.removeObject(forKey: key(id, size))
-            inFlight[Request(id: id, size: size)] = nil
         }
+        inFlight = inFlight.filter { $0.key.source.id != id }
     }
 
     private func key(_ id: UUID, _ size: Size) -> NSString {
         "\(id.uuidString)-\(size.rawValue)" as NSString
     }
 
-    /// Only grid thumbnails are written to disk; deck previews decode quickly from the original.
+    /// Only unedited grid thumbnails are written to disk; deck previews decode quickly from the
+    /// original, and edited thumbnails would go stale.
     private nonisolated static func load(_ source: ImageSource, size: Size) -> CGImage? {
+        if let recipe = source.recipe {
+            return RecipeRenderer.render(
+                source, recipe: recipe, maxPixelSize: size.rawValue,
+                colorSpace: CGColorSpace(name: CGColorSpace.displayP3)
+            )
+        }
         guard size == .grid else {
             return ImageDecoder.preview(for: source, maxPixelSize: size.rawValue)
         }
