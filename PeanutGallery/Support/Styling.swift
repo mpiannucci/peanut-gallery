@@ -1,8 +1,13 @@
 import SwiftUI
 
+/// A Sunday-comic palette: blue sky, red roof, green hedge, yellow bird and black ink.
+/// The culling deck itself stays black so that nothing tints how a photo is judged.
 extension Color {
-    static let keep = Color(red: 0.36, green: 0.83, blue: 0.47)
-    static let discard = Color(red: 0.98, green: 0.45, blue: 0.32)
+    static let ink = Color(red: 0.08, green: 0.10, blue: 0.11)
+    /// Main actions and selection. Always paired with `ink`.
+    static let sunshine = Color(red: 0.99, green: 0.88, blue: 0.20)
+    static let keep = Color(red: 0.55, green: 0.76, blue: 0.27)
+    static let discard = Color(red: 0.91, green: 0.29, blue: 0.22)
 }
 
 extension ShapeStyle where Self == Color {
@@ -40,19 +45,28 @@ extension Int64 {
     var formattedBytes: String { formatted(.byteCount(style: .file)) }
 }
 
-/// Filled accent button. The accent is a light gold in dark mode, where white text is unreadable.
+/// The screen's main action: ink on yellow.
 struct ProminentAction: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
 
     func body(content: Content) -> some View {
         content
             .buttonStyle(.borderedProminent)
-            .foregroundStyle(colorScheme == .dark ? .black : .white)
+            .tint(.sunshine)
+            .fontWeight(.semibold)
+            .foregroundStyle(isEnabled ? AnyShapeStyle(Color.ink) : AnyShapeStyle(.secondary))
     }
 }
 
 extension View {
     func prominentAction() -> some View { modifier(ProminentAction()) }
+
+    func skyBackground() -> some View {
+        background {
+            LinearGradient(colors: [Color(.skyTop), Color(.skyBottom)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+        }
+    }
 }
 
 struct FormatPill: View {

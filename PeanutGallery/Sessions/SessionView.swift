@@ -78,6 +78,8 @@ struct SessionView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .skyBackground()
         .safeAreaInset(edge: .bottom) { bottomBar(metrics, shots: shots) }
         .navigationTitle(session.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -111,7 +113,7 @@ struct SessionView: View {
             }
             .pickerStyle(.segmented)
             Text("\(metrics.kept) Kept • \(metrics.discarded) Discarded • \(metrics.unreviewed) Left • \(metrics.totalBytesOnDisk.formattedBytes)")
-                .font(.footnote).monospacedDigit().foregroundStyle(.secondary)
+                .font(.footnote).monospacedDigit().foregroundStyle(.primary.opacity(0.75))
         }
         .padding(.horizontal)
         .padding(.top, 8)
@@ -171,7 +173,7 @@ struct SessionView: View {
                     Text(purgeTitle(metrics)).frame(maxWidth: 420)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.red)
+                .tint(.discard)
             } else if filter == .kept && metrics.kept > 0 {
                 Button { exportKept(shots) } label: {
                     Text("Export Kept (\(metrics.kept))").frame(maxWidth: 420)
@@ -296,7 +298,7 @@ private struct ShotCell: View {
                 if isExported {
                     Image(systemName: "square.and.arrow.up.circle.fill")
                         .symbolRenderingMode(.palette)
-                        .foregroundStyle(.white, .blue)
+                        .foregroundStyle(Color.ink, .white)
                         .padding(5)
                         .accessibilityLabel("Exported")
                 }
@@ -305,7 +307,7 @@ private struct ShotCell: View {
                 if let isSelected {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .symbolRenderingMode(.palette)
-                        .foregroundStyle(.white, isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.white))
+                        .foregroundStyle(isSelected ? Color.ink : .white, Color.sunshine)
                         .shadow(radius: 2)
                         .padding(5)
                 }

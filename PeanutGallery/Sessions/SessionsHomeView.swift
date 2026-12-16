@@ -22,6 +22,8 @@ struct SessionsHomeView: View {
             Group {
                 if sessions.isEmpty { emptyState } else { list }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .skyBackground()
             .navigationTitle("Peanut Gallery")
             .navigationDestination(for: ImportSession.self) { SessionView(session: $0) }
             .toolbar {
@@ -54,7 +56,7 @@ struct SessionsHomeView: View {
             let staged = sessions.reduce(Int64(0)) { $0 + $1.totalBytesOnDisk }
             VStack(alignment: .leading, spacing: 16) {
                 Text("\(staged.formattedBytes) staged")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.primary.opacity(0.75))
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16)], spacing: 16) {
                     ForEach(sessions) { session in
                         NavigationLink(value: session) { SessionCard(session: session, isActive: path.isEmpty) }
@@ -140,7 +142,7 @@ private struct SessionCard: View {
             }
             .padding(12)
         }
-        .background(Color(.secondarySystemBackground))
+        .background(Color(.card))
         .clipShape(.rect(cornerRadius: 14))
         .contentShape(.rect(cornerRadius: 14))
         .accessibilityElement(children: .combine)
