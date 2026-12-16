@@ -90,7 +90,7 @@ struct SessionView: View {
             CullingView(session: session, shots: request.shots, startingAt: request.startID) { pendingExit = $0 }
         }
         .sheet(item: $exportRequest) { ExportSheet(shots: $0.shots, library: library) }
-        .alert("Purge Discarded?", isPresented: $isConfirmingPurge) {
+        .alert("Delete Discarded?", isPresented: $isConfirmingPurge) {
             Button("Delete \(metrics.discarded) Photos", role: .destructive, action: purge)
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -181,7 +181,7 @@ struct SessionView: View {
                 .prominentAction()
             } else if metrics.unreviewed > 0 {
                 Button { startCulling(shots) } label: {
-                    Text(metrics.unreviewed == metrics.total ? "Start Culling" : "Cull (\(metrics.unreviewed) remaining)")
+                    Text(metrics.unreviewed == metrics.total ? "Start Reviewing" : "Review (\(metrics.unreviewed) remaining)")
                         .frame(maxWidth: 420)
                 }
                 .prominentAction()
@@ -203,7 +203,7 @@ struct SessionView: View {
             } else {
                 Menu {
                     if metrics.unreviewed > 0 {
-                        Button("Cull (\(metrics.unreviewed) remaining)", systemImage: "rectangle.stack") { startCulling(shots) }
+                        Button("Review (\(metrics.unreviewed) remaining)", systemImage: "rectangle.stack") { startCulling(shots) }
                     }
                     Button("Select Photos", systemImage: "checkmark.circle") { isSelecting = true }
                         .disabled(shots.isEmpty)
@@ -225,8 +225,8 @@ struct SessionView: View {
 
     private func purgeTitle(_ metrics: SessionMetrics) -> String {
         metrics.discarded == 0
-            ? "Purge Discarded"
-            : "Purge Discarded (\(metrics.discarded) • \(metrics.reclaimableDiscardedBytes.formattedBytes))"
+            ? "Delete Discarded"
+            : "Delete Discarded (\(metrics.discarded) • \(metrics.reclaimableDiscardedBytes.formattedBytes))"
     }
 
     // MARK: Actions

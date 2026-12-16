@@ -31,7 +31,7 @@ struct DeckSummaryView: View {
                             .prominentAction()
                     }
                     if metrics.discarded > 0 {
-                        button("Purge Discarded", "trash", onPurge).buttonStyle(.bordered).tint(.discard)
+                        button("Delete Discarded", "trash", onPurge).buttonStyle(.bordered).tint(.discard)
                     }
                     button("Back to Session", "square.grid.2x2", onClose).buttonStyle(.bordered).tint(.white)
                     if canUndo {
