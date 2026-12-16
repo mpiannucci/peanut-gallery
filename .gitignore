@@ -1,0 +1,6 @@
+.DS_Store
+xcuserdata/
+DerivedData/
+build/
+# Real camera RAW samples, see scripts/fetch-raw-samples.sh
+PeanutGalleryTests/RawSamples/

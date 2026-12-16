@@ -1,0 +1,65 @@
+import Foundation
+import SwiftData
+
+@Model
+final class ImportSession {
+    @Attribute(.unique) var id: UUID
+    var title: String
+    var createdAt: Date
+    var sourceFolderName: String?
+    @Relationship(deleteRule: .cascade, inverse: \Shot.session) var shots: [Shot] = []
+
+    init(id: UUID = UUID(), title: String, createdAt: Date = .now, sourceFolderName: String? = nil) {
+        self.id = id
+        self.title = title
+        self.createdAt = createdAt
+        self.sourceFolderName = sourceFolderName
+    }
+
+    /// SwiftData does not preserve relationship order, so sort explicitly.
+    /// Each key is read once up front because SwiftData property access is slow.
+    var sortedShots: [Shot] {
+        shots.map { (order: $0.sortOrder, shot: $0) }.sorted { $0.order < $1.order }.map(\.shot)
+    }
+
+    var totalBytesOnDisk: Int64 { shots.reduce(0) { $0 + $1.fileSizeBytes } }
+
+    var metrics: SessionMetrics { SessionMetrics(shots) }
+
+    /// First kept shot, falling back to the first shot.
+    var coverShot: Shot? {
+        let sorted = sortedShots
+        return sorted.first { $0.status == .kept } ?? sorted.first
+    }
+}
+
+/// Every derived session number, gathered in a single pass over the shots.
+struct SessionMetrics: Equatable {
+    var unreviewed = 0
+    var kept = 0
+    var discarded = 0
+    var discardedFileCount = 0
+    var unexportedKeptCount = 0
+    var totalBytesOnDisk: Int64 = 0
+    var reclaimableDiscardedBytes: Int64 = 0
+
+    var total: Int { unreviewed + kept + discarded }
+
+    init(_ shots: [Shot]) {
+        for shot in shots {
+            let bytes = shot.fileSizeBytes
+            totalBytesOnDisk += bytes
+            switch shot.status {
+            case .unreviewed:
+                unreviewed += 1
+            case .kept:
+                kept += 1
+                if shot.exportedAt == nil { unexportedKeptCount += 1 }
+            case .discarded:
+                discarded += 1
+                discardedFileCount += shot.fileNames.count
+                reclaimableDiscardedBytes += bytes
+            }
+        }
+    }
+}
