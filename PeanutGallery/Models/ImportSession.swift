@@ -38,6 +38,7 @@ final class ImportSession {
 /// Every derived session number, gathered in a single pass over the shots.
 struct SessionMetrics: Equatable {
     var unreviewed = 0
+    var maybe = 0
     var kept = 0
     var discarded = 0
     var discardedFileCount = 0
@@ -49,7 +50,14 @@ struct SessionMetrics: Equatable {
     var totalBytesOnDisk: Int64 = 0
     var reclaimableDiscardedBytes: Int64 = 0
 
-    var total: Int { unreviewed + kept + discarded }
+    var total: Int { unreviewed + maybe + kept + discarded }
+    var isFullyDecided: Bool { unreviewed == 0 && maybe == 0 }
+
+    /// One-line counts, such as "3 Kept • 2 Maybe • 5 Discarded • 4 Left".
+    var summary: String {
+        let maybes = maybe > 0 ? " • \(maybe) Maybe" : ""
+        return "\(kept) Kept\(maybes) • \(discarded) Discarded • \(unreviewed) Left"
+    }
 
     init(_ shots: [Shot]) {
         for shot in shots {
@@ -60,6 +68,8 @@ struct SessionMetrics: Equatable {
             switch shot.status {
             case .unreviewed:
                 unreviewed += 1
+            case .maybe:
+                maybe += 1
             case .kept:
                 kept += 1
                 if isOnCard {

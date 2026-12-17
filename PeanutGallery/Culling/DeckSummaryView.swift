@@ -4,6 +4,7 @@ struct DeckSummaryView: View {
     let metrics: SessionMetrics
     let canUndo: Bool
     let onContinue: () -> Void
+    let onMaybes: () -> Void
     let onCopyKept: () -> Void
     let onExport: () -> Void
     let onPurge: () -> Void
@@ -13,10 +14,11 @@ struct DeckSummaryView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 28) {
-                Text(metrics.unreviewed == 0 ? "All reviewed" : "End of this set")
+                Text(metrics.unreviewed > 0 ? "End of this set" : metrics.maybe > 0 ? "Now your maybes" : "All reviewed")
                     .font(.largeTitle.bold())
-                HStack(alignment: .top, spacing: 40) {
+                HStack(alignment: .top, spacing: metrics.maybe > 0 ? 24 : 40) {
                     stat(metrics.kept, status: .kept, detail: nil)
+                    if metrics.maybe > 0 { stat(metrics.maybe, status: .maybe, detail: nil) }
                     stat(
                         metrics.discarded, status: .discarded,
                         detail: metrics.reclaimableDiscardedBytes > 0 ? "\(metrics.reclaimableDiscardedBytes.formattedBytes) to reclaim" : nil
@@ -27,12 +29,17 @@ struct DeckSummaryView: View {
                         button("Review \(metrics.unreviewed) Remaining", "rectangle.stack", onContinue)
                             .prominentAction()
                     }
+                    if metrics.maybe > 0 {
+                        let compare = button(
+                            metrics.maybe == 1 ? "Decide 1 Maybe" : "Compare \(metrics.maybe) Maybes",
+                            metrics.maybe == 1 ? "questionmark.circle" : "square.split.2x1", onMaybes
+                        )
+                        if metrics.unreviewed == 0 { compare.prominentAction() } else { compare.buttonStyle(.bordered).tint(.white) }
+                    }
                     if metrics.keptOnCard > 0 {
-                        button("Copy Keepers to Device", "sdcard", onCopyKept)
-                            .prominentAction()
+                        secondary(button("Copy Keepers to Device", "sdcard", onCopyKept))
                     } else if metrics.kept > 0 {
-                        button("Export Keepers", "square.and.arrow.up", onExport)
-                            .prominentAction()
+                        secondary(button("Export Keepers", "square.and.arrow.up", onExport))
                     }
                     if metrics.discarded > 0 {
                         button(metrics.discardedFileCount > 0 ? "Delete Discarded" : "Remove Discarded", "trash", onPurge).buttonStyle(.bordered).tint(.discard)
@@ -51,6 +58,11 @@ struct DeckSummaryView: View {
         .defaultScrollAnchor(.center, for: .alignment)
         .scrollBounceBehavior(.basedOnSize)
         .foregroundStyle(.white)
+    }
+
+    /// Steps back while there are maybes to settle first.
+    @ViewBuilder private func secondary(_ button: some View) -> some View {
+        if metrics.maybe > 0 { button.buttonStyle(.bordered).tint(.white) } else { button.prominentAction() }
     }
 
     private func button(_ title: LocalizedStringKey, _ symbol: String, _ action: @escaping () -> Void) -> some View {

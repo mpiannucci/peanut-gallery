@@ -9,6 +9,7 @@ struct StorageReport: Sendable {
     var onCard = 0
     var keptBytes: Int64 = 0
     var unreviewedBytes: Int64 = 0
+    var maybeBytes: Int64 = 0
     var discardedBytes: Int64 = 0
     var previewBytes: Int64 = 0
     var availableBytes: Int64?
@@ -26,6 +27,7 @@ struct StorageReport: Sendable {
                 }
                 switch shot.status {
                 case .kept: report.keptBytes += shot.fileSizeBytes
+                case .maybe: report.maybeBytes += shot.fileSizeBytes
                 case .unreviewed: report.unreviewedBytes += shot.fileSizeBytes
                 case .discarded: report.discardedBytes += shot.fileSizeBytes
                 }

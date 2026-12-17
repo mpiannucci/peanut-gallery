@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Shown over the deck the first time it opens.
 struct ReviewTipsView: View {
-    static let seenKey = "hasSeenReviewTips"
+    /// Renamed when a new gesture is added, so everyone sees the tips once more.
+    static let seenKey = "hasSeenReviewTipsWithMaybe"
     let onDone: () -> Void
 
     var body: some View {
@@ -11,6 +12,7 @@ struct ReviewTipsView: View {
                 Text("Pick your favorites").font(.largeTitle.bold())
                 tip("arrow.right", .keep, "Swipe right to keep", "Export your keepers whenever you’re ready.")
                 tip("arrow.left", .discard, "Swipe left to discard", "Nothing is deleted yet, and Undo takes you back.")
+                tip("arrow.up", .sunshine, "Swipe up for maybe", "Not sure yet? Compare your maybes side by side later.")
                 tip("plus.magnifyingglass", .sunshine, "Double-tap to check focus", "Zooms to full size. Pinch works too.")
                 tip("slider.horizontal.3", .sunshine, "Edit as you go", "Your original file never changes.")
                 Button(action: onDone) { Text("Start Reviewing").frame(maxWidth: .infinity) }

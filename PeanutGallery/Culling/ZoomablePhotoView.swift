@@ -12,6 +12,8 @@ struct ZoomablePhotoView: UIViewRepresentable {
     var pixelWidth: Int?
     /// Increment to toggle zoom from the keyboard.
     var zoomToggle: Int
+    /// Photos sharing a link zoom and pan together.
+    var link: ZoomLink?
     var onTap: () -> Void
     var onZoomChanged: (Bool) -> Void
     var onDrag: (CGSize) -> Void
@@ -21,6 +23,8 @@ struct ZoomablePhotoView: UIViewRepresentable {
     func makeUIView(context: Context) -> ZoomingPhotoScrollView {
         let view = ZoomingPhotoScrollView()
         view.lastZoomToggle = zoomToggle
+        view.link = link
+        link?.add(view)
         return view
     }
 
@@ -38,6 +42,30 @@ struct ZoomablePhotoView: UIViewRepresentable {
     }
 }
 
+/// Keeps several photos at the same zoom, looking at the same part of the frame.
+@MainActor
+final class ZoomLink {
+    struct Position: Equatable {
+        /// Relative to the photo fitting its view.
+        var scale: CGFloat = 1
+        /// Middle of the view as a fraction of the photo's size.
+        var center = CGPoint(x: 0.5, y: 0.5)
+    }
+
+    private let views = NSHashTable<ZoomingPhotoScrollView>.weakObjects()
+    /// Where a photo that arrives while zoomed in should start.
+    private(set) var position = Position()
+
+    func add(_ view: ZoomingPhotoScrollView) { views.add(view) }
+
+    func move(to position: Position, from source: ZoomingPhotoScrollView, animated: Bool = false) {
+        self.position = position
+        for view in views.allObjects where view !== source && view.window != nil {
+            view.follow(position, animated: animated)
+        }
+    }
+}
+
 final class ZoomingPhotoScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     var onTap: () -> Void = {}
     var onZoomChanged: (Bool) -> Void = { _ in }
@@ -45,12 +73,15 @@ final class ZoomingPhotoScrollView: UIScrollView, UIScrollViewDelegate, UIGestur
     var onDragEnded: ((translation: CGSize, velocity: CGSize)?) -> Void = { _ in }
     var photoPixelWidth: Int?
     var lastZoomToggle = 0
+    weak var link: ZoomLink?
 
     private let imageView = UIImageView()
     private let swipe = UIPanGestureRecognizer()
     private var currentImage: CGImage?
     private var fittedBounds = CGSize.zero
     private var isZoomed = false
+    /// Set while matching a linked photo, so the change isn't sent back.
+    private var isFollowing = false
 
     init() {
         super.init(frame: .zero)
@@ -111,6 +142,7 @@ final class ZoomingPhotoScrollView: UIScrollView, UIScrollViewDelegate, UIGestur
         contentSize = size
         maximumZoomScale = oneToOneScale * 2
         updateZoomState()
+        if let link, link.position.scale > 1.01 { follow(link.position, animated: false) }
     }
 
     /// Zoom at which one photo pixel covers one screen pixel, but never less than a useful 2x.
@@ -133,14 +165,62 @@ final class ZoomingPhotoScrollView: UIScrollView, UIScrollViewDelegate, UIGestur
         guard currentImage != nil else { return }
         if zoomScale > 1.01 {
             setZoomScale(1, animated: true)
+            link?.move(to: .init(), from: self, animated: true)
             return
         }
         let target = oneToOneScale
         let center = point ?? CGPoint(x: imageView.bounds.midX, y: imageView.bounds.midY)
-        let size = CGSize(width: bounds.width / target, height: bounds.height / target)
+        zoom(to: target, around: center, animated: true)
+        link?.move(
+            to: .init(scale: target, center: CGPoint(
+                x: center.x / imageView.bounds.width, y: center.y / imageView.bounds.height
+            )), from: self, animated: true
+        )
+    }
+
+    private func zoom(to scale: CGFloat, around center: CGPoint, animated: Bool) {
+        let size = CGSize(width: bounds.width / scale, height: bounds.height / scale)
         zoom(to: CGRect(
             x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height
-        ), animated: true)
+        ), animated: animated)
+    }
+
+    func follow(_ position: ZoomLink.Position, animated: Bool) {
+        guard currentImage != nil, imageView.bounds.width > 0 else { return }
+        isFollowing = true
+        defer { isFollowing = false }
+        if position.scale <= 1.01 {
+            setZoomScale(1, animated: animated)
+            return
+        }
+        maximumZoomScale = max(maximumZoomScale, position.scale)
+        let center = CGPoint(
+            x: position.center.x * imageView.bounds.width, y: position.center.y * imageView.bounds.height
+        )
+        if animated {
+            zoom(to: position.scale, around: center, animated: true)
+            return
+        }
+        zoomScale = position.scale
+        centerContent()
+        // Stay inside the photo, or centered when it is smaller than the view.
+        let clamp = { (offset: CGFloat, content: CGFloat, view: CGFloat, inset: CGFloat) in
+            content <= view ? -inset : min(max(offset, 0), content - view)
+        }
+        contentOffset = CGPoint(
+            x: clamp(center.x * zoomScale - bounds.width / 2, contentSize.width, bounds.width, contentInset.left),
+            y: clamp(center.y * zoomScale - bounds.height / 2, contentSize.height, bounds.height, contentInset.top)
+        )
+    }
+
+    /// Only a finger moves the other photos. Layout and animations settle each one by itself.
+    private func tellLink() {
+        guard let link, !isFollowing, isTracking || isDragging || isDecelerating || isZooming || isZoomBouncing,
+              contentSize.width > 0, contentSize.height > 0 else { return }
+        link.move(to: .init(scale: zoomScale, center: CGPoint(
+            x: (contentOffset.x + bounds.width / 2) / contentSize.width,
+            y: (contentOffset.y + bounds.height / 2) / contentSize.height
+        )), from: self)
     }
 
     private func updateZoomState() {
@@ -162,7 +242,10 @@ final class ZoomingPhotoScrollView: UIScrollView, UIScrollViewDelegate, UIGestur
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         centerContent()
         updateZoomState()
+        tellLink()
     }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { tellLink() }
 
     @objc private func handleTap() { onTap() }
 

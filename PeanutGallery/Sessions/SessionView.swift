@@ -2,12 +2,13 @@ import SwiftUI
 
 struct SessionView: View {
     enum Filter: CaseIterable, Identifiable {
-        case unreviewed, kept, discarded, all
+        case unreviewed, maybe, kept, discarded, all
         var id: Self { self }
 
         var status: TriageStatus? {
             switch self {
             case .unreviewed: .unreviewed
+            case .maybe: .maybe
             case .kept: .kept
             case .discarded: .discarded
             case .all: nil
@@ -59,6 +60,12 @@ struct SessionView: View {
         let startID: UUID?
     }
 
+    private struct CompareRequest: Identifiable {
+        let id = UUID()
+        let frozen: Listing
+        let shots: [Shot]
+    }
+
     private struct ExportRequest: Identifiable {
         let id = UUID()
         let shots: [Shot]
@@ -76,6 +83,7 @@ struct SessionView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var filter = Filter.unreviewed
     @State private var deckRequest: DeckRequest?
+    @State private var compareRequest: CompareRequest?
     @State private var exportRequest: ExportRequest?
     @State private var editRequest: EditRequest?
     @State private var burstRequest: BurstRequest?
@@ -98,7 +106,7 @@ struct SessionView: View {
     }
 
     private var content: some View {
-        let listing = deckRequest?.frozen ?? currentListing
+        let listing = deckRequest?.frozen ?? compareRequest?.frozen ?? currentListing
         let metrics = listing.metrics
         let shots = listing.shots
         let visible = listing.visible
@@ -119,7 +127,7 @@ struct SessionView: View {
         .navigationTitle(session.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar(metrics, shots: shots, visible: visible) }
-        .onAppear { if metrics.unreviewed == 0, filter == .unreviewed { filter = .all } }
+        .onAppear(perform: leaveEmptyFilter)
         .onChange(of: filter) { selection = [] }
         .task(id: session.id) { await watchCard() }
         .task(id: canAnalyze) { if canAnalyze { await library.analyzeSharpness(of: session) } }
@@ -141,6 +149,13 @@ struct SessionView: View {
         .fullScreenCover(item: $deckRequest, onDismiss: finishCulling) { request in
             CullingView(session: session, shots: request.shots, startingAt: request.startID) { pendingExit = $0 }
         }
+        .fullScreenCover(item: $compareRequest, onDismiss: leaveEmptyFilter) { request in
+            CompareView(shots: request.shots) { _ in
+                try? library.context.save()
+                isSelecting = false
+                selection = []
+            }
+        }
         .fullScreenCover(item: $editRequest) { EditorView(shot: $0.shot, source: $0.source) }
         .sheet(item: $exportRequest) { ExportSheet(shots: $0.shots, library: library) }
         .alert(metrics.discardedFileCount > 0 ? "Delete Discarded?" : "Remove Discarded?", isPresented: $isConfirmingPurge) {
@@ -159,13 +174,14 @@ struct SessionView: View {
     private func header(_ metrics: SessionMetrics) -> some View {
         VStack(spacing: 8) {
             Picker("Show", selection: $filter) {
-                Text("Unreviewed").tag(Filter.unreviewed)
+                Text("New").tag(Filter.unreviewed)
+                Text("Maybe").tag(Filter.maybe)
                 Text("Kept").tag(Filter.kept)
                 Text("Discarded").tag(Filter.discarded)
                 Text("All").tag(Filter.all)
             }
             .pickerStyle(.segmented)
-            Text("\(metrics.kept) Kept • \(metrics.discarded) Discarded • \(metrics.unreviewed) Left\(metrics.totalBytesOnDisk > 0 ? " • \(metrics.totalBytesOnDisk.formattedBytes)" : "")")
+            Text("\(metrics.summary)\(metrics.totalBytesOnDisk > 0 ? " • \(metrics.totalBytesOnDisk.formattedBytes)" : "")")
                 .font(.footnote).monospacedDigit().foregroundStyle(.primary.opacity(0.75))
         }
         .padding(.horizontal)
@@ -175,7 +191,7 @@ struct SessionView: View {
     private func cardBanner(_ metrics: SessionMetrics) -> some View {
         let isConnected = library.cards.isConnected(session)
         // Only discarded photos are left behind.
-        let isDone = metrics.keptOnCard == 0 && metrics.unreviewed == 0
+        let isDone = metrics.keptOnCard == 0 && metrics.isFullyDecided
         return HStack(spacing: 12) {
             Image(systemName: isConnected ? "sdcard.fill" : "sdcard").font(.title3)
             VStack(alignment: .leading, spacing: 2) {
@@ -198,6 +214,7 @@ struct SessionView: View {
     @ViewBuilder private var emptyFilter: some View {
         switch filter {
         case .unreviewed: ContentUnavailableView("All Reviewed", systemImage: "checkmark.circle")
+        case .maybe: ContentUnavailableView("No Maybes", systemImage: "questionmark.circle", description: Text("Swipe up while reviewing to set a photo aside."))
         case .kept: ContentUnavailableView("Nothing Kept Yet", systemImage: "checkmark.circle")
         case .discarded: ContentUnavailableView("Nothing Discarded", systemImage: "trash")
         case .all: ContentUnavailableView("No Photos", systemImage: "photo")
@@ -267,6 +284,9 @@ struct SessionView: View {
             if shot.status != .kept {
                 Button("Keep", systemImage: "checkmark") { shot.triage(.kept) }
             }
+            if shot.status != .maybe {
+                Button("Maybe", systemImage: "questionmark") { shot.triage(.maybe) }
+            }
             if shot.status != .discarded {
                 Button("Discard", systemImage: "xmark") { shot.triage(.discarded) }
             }
@@ -289,6 +309,12 @@ struct SessionView: View {
                 let selected = shots.filter { selection.contains($0.id) }
                 HStack {
                     editsMenu(for: selected)
+                    Button { startComparing(selected) } label: {
+                        Label("Compare", systemImage: "square.split.2x1").labelStyle(.iconOnly).fontWeight(.semibold)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.primary)
+                    .disabled(selected.count < 2)
                     Button { exportRequest = ExportRequest(shots: selected) } label: {
                         Text(selected.isEmpty ? "Select Photos" : "Export \(selected.count) Selected")
                             .frame(maxWidth: 420)
@@ -302,7 +328,12 @@ struct SessionView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.discard)
-            } else if metrics.keptOnCard > 0 && (filter == .kept || metrics.unreviewed == 0) {
+            } else if metrics.maybe > 0 && (filter == .maybe || (metrics.unreviewed == 0 && filter != .kept)) {
+                Button { settleMaybes(shots) } label: {
+                    Text(metrics.maybe == 1 ? "Decide 1 Maybe" : "Compare \(metrics.maybe) Maybes").frame(maxWidth: 420)
+                }
+                .prominentAction()
+            } else if metrics.keptOnCard > 0 && (filter == .kept || metrics.isFullyDecided) {
                 Button { isCopyingKept = true } label: {
                     Text("Copy \(metrics.keptOnCard) Kept to Device (\(metrics.keptOnCardBytes.formattedBytes))")
                         .frame(maxWidth: 420)
@@ -343,6 +374,9 @@ struct SessionView: View {
                 Menu {
                     if metrics.unreviewed > 0 {
                         Button("Review (\(metrics.unreviewed) remaining)", systemImage: "rectangle.stack") { startCulling(shots) }
+                    }
+                    if metrics.maybe > 1 {
+                        Button("Compare \(metrics.maybe) Maybes", systemImage: "square.split.2x1") { settleMaybes(shots) }
                     }
                     Button("Select Photos", systemImage: "checkmark.circle") { isSelecting = true }
                         .disabled(shots.isEmpty)
@@ -448,12 +482,33 @@ struct SessionView: View {
         )
     }
 
+    private func startComparing(_ shots: [Shot]) {
+        compareRequest = CompareRequest(frozen: currentListing, shots: shots)
+    }
+
+    private func settleMaybes(_ shots: [Shot]) {
+        let maybes = shots.filter { $0.status == .maybe }
+        if maybes.count > 1 {
+            startComparing(maybes)
+        } else {
+            deckRequest = DeckRequest(frozen: currentListing, shots: maybes, startID: nil)
+        }
+    }
+
+    /// Moves on from a filter that has just run out.
+    private func leaveEmptyFilter() {
+        let metrics = session.metrics
+        if filter == .unreviewed, metrics.unreviewed == 0 { filter = metrics.maybe > 0 ? .maybe : .all }
+        if filter == .maybe, metrics.maybe == 0 { filter = metrics.unreviewed > 0 ? .unreviewed : metrics.kept > 0 ? .kept : .all }
+    }
+
     private func exportKept(_ shots: [Shot]) {
         exportRequest = ExportRequest(shots: shots.filter { $0.status == .kept })
     }
 
     private func finishCulling() {
         defer { pendingExit = nil }
+        leaveEmptyFilter()
         switch pendingExit {
         case .exportKeepers: exportKept(session.sortedShots)
         case .purgeDiscarded: isConfirmingPurge = true

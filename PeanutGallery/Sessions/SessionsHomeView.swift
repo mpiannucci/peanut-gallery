@@ -146,7 +146,7 @@ private struct SessionCard: View {
                     Text(metrics.onCard > 0 && metrics.totalBytesOnDisk == 0 ? "On card" : metrics.totalBytesOnDisk.formattedBytes)
                         .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
                 }
-                Text("\(metrics.kept) Kept • \(metrics.discarded) Discarded • \(metrics.unreviewed) Left")
+                Text(metrics.summary)
                     .font(.subheadline).foregroundStyle(.secondary)
                 Text("Imported \(session.createdAt.formatted(date: .abbreviated, time: .omitted))")
                     .font(.caption).foregroundStyle(.secondary)

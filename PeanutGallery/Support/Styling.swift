@@ -19,6 +19,7 @@ extension TriageStatus {
     var title: LocalizedStringKey {
         switch self {
         case .unreviewed: "Unreviewed"
+        case .maybe: "Maybe"
         case .kept: "Kept"
         case .discarded: "Discarded"
         }
@@ -27,6 +28,7 @@ extension TriageStatus {
     var symbol: String {
         switch self {
         case .unreviewed: "circle.dashed"
+        case .maybe: "questionmark.circle.fill"
         case .kept: "checkmark.circle.fill"
         case .discarded: "xmark.circle.fill"
         }
@@ -35,6 +37,7 @@ extension TriageStatus {
     var color: Color {
         switch self {
         case .unreviewed: .secondary
+        case .maybe: .sunshine
         case .kept: .keep
         case .discarded: .discard
         }

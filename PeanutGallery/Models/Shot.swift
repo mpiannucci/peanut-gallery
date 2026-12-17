@@ -8,7 +8,10 @@ enum MediaKind: String, Codable, Sendable {
 }
 
 enum TriageStatus: String, Codable, Sendable {
-    case unreviewed, kept, discarded
+    case unreviewed, maybe, kept, discarded
+
+    /// Whether the user has made up their mind. A maybe is set aside to decide later.
+    var isDecided: Bool { self == .kept || self == .discarded }
 }
 
 @Model

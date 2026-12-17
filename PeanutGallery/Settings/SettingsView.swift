@@ -27,7 +27,7 @@ struct SettingsView: View {
                 } footer: {
                     Text(retentionDays == 0
                         ? "Discarded photos stay until you delete them."
-                        : "Photos you’ve already discarded get the full \(retentionDays) days from when you chose this. Kept and unreviewed photos are never deleted automatically.")
+                        : "Photos you’ve already discarded get the full \(retentionDays) days from when you chose this. Kept, maybe and unreviewed photos are never deleted automatically.")
                 }
                 Section("Reviewing") {
                     Toggle("Group bursts", isOn: $groupsBursts)
@@ -37,6 +37,7 @@ struct SettingsView: View {
                 }
                 Section {
                     row("Kept", report?.keptBytes)
+                    row("Maybe", report?.maybeBytes)
                     row("Unreviewed", report?.unreviewedBytes)
                     row("Discarded", report?.discardedBytes)
                     row("Previews", report?.previewBytes)
