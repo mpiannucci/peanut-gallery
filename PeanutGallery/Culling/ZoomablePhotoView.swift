@@ -12,6 +12,8 @@ struct ZoomablePhotoView: UIViewRepresentable {
     var pixelWidth: Int?
     /// Increment to toggle zoom from the keyboard.
     var zoomToggle: Int
+    /// A photo that isn't the one in use goes back to fitting the screen.
+    var isActive = true
     /// Photos sharing a link zoom and pan together.
     var link: ZoomLink?
     var onTap: () -> Void
@@ -35,6 +37,7 @@ struct ZoomablePhotoView: UIViewRepresentable {
         view.onDragEnded = onDragEnded
         view.photoPixelWidth = pixelWidth
         view.setImage(fullResolution ?? preview)
+        if !isActive, view.zoomScale > 1 { view.setZoomScale(1, animated: false) }
         if view.lastZoomToggle != zoomToggle {
             view.lastZoomToggle = zoomToggle
             view.toggleZoom(at: nil)

@@ -35,6 +35,7 @@ struct CompareView: View {
             .padding(.vertical, 8)
         }
         .background(Color.black.ignoresSafeArea())
+        .background { CullingKeyCommands(perform: handle).accessibilityHidden(true) }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
         .sensoryFeedback(.impact(flexibility: .rigid, intensity: 0.9), trigger: keepCount)
@@ -67,21 +68,19 @@ struct CompareView: View {
     private func pane(_ index: Int) -> some View {
         let shot = model.shot(in: index)
         return VStack(spacing: 0) {
-            DeckCard(
+            SwipeCard(
                 shot: shot,
-                source: library.imageSource(for: shot),
-                isTop: true,
-                zoomToggle: 0,
+                previous: model.neighbor(of: index, by: -1),
+                next: model.neighbor(of: index, by: 1),
                 link: link,
+                isFullScreen: false,
                 onTap: { model.active = index },
-                onZoomChanged: { _ in },
-                onDrag: { _ in },
-                onDragEnded: { end in
-                    guard let width = end?.translation.width, abs(width) > 30 else { return }
-                    model.step(index, by: width < 0 ? 1 : -1)
+                onSwipe: { swipe in
+                    act(swipe, in: index)
+                    return model.shot(in: index).id != shot.id
                 }
             )
-            .id(shot.id)
+            .background(.black)
             .clipped()
             HStack {
                 decisionButton("Discard", "xmark", .discarded, pane: index)
@@ -108,8 +107,7 @@ struct CompareView: View {
     ) -> some View {
         let isChosen = model.shot(in: pane).status == status
         return Button {
-            model.decide(status, in: pane)
-            if status == .kept { keepCount += 1 } else { discardCount += 1 }
+            decide(status, in: pane)
         } label: {
             Image(systemName: symbol).font(.title3.bold())
                 .foregroundStyle(isChosen ? .black : status.color)
@@ -121,11 +119,34 @@ struct CompareView: View {
         .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 
+    private func decide(_ status: TriageStatus, in pane: Int) {
+        model.decide(status, in: pane)
+        if status == .kept { keepCount += 1 } else { discardCount += 1 }
+    }
+
+    private func act(_ swipe: DeckSwipe, in pane: Int) {
+        switch swipe {
+        case .keep: decide(.kept, in: pane)
+        case .discard: decide(.discarded, in: pane)
+        case .next: model.step(pane, by: 1)
+        case .previous: model.step(pane, by: -1)
+        }
+    }
+
+    /// The keyboard works on the highlighted pane.
+    private func handle(_ command: CullingCommand) {
+        switch command {
+        case .undo: model.undo()
+        default: if let swipe = command.swipe { act(swipe, in: model.active) }
+        }
+    }
+
     private func prewarmNext() {
+        let neighbors = [0, 1].flatMap { pane in [1, -1].compactMap { model.neighbor(of: pane, by: $0) } }
         let upcoming = model.shots.indices
             .filter { !model.panes.contains($0) && !model.shots[$0].status.isDecided && $0 > (model.panes.min() ?? 0) }
             .prefix(2).map { model.shots[$0] }
-        library.images.prewarm(upcoming.compactMap(library.imageSource), size: .deck)
+        library.images.prewarm((upcoming + neighbors).compactMap(library.imageSource), size: .deck)
     }
 
     private func finish() {

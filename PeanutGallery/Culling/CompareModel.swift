@@ -65,6 +65,7 @@ final class CompareModel {
 
     func decide(_ status: TriageStatus, in pane: Int) {
         let shot = shot(in: pane)
+        guard shot.status != status else { return }
         history.append(Step(change: Change(shot), panes: panes, active: active))
         shot.triage(status)
         active = pane
@@ -92,9 +93,18 @@ final class CompareModel {
     /// Moves a pane to the neighboring photo, skipping the one in the other pane.
     func step(_ pane: Int, by offset: Int) {
         active = pane
+        if let position = position(from: pane, by: offset) { panes[pane] = position }
+    }
+
+    /// The photo that `step` would show.
+    func neighbor(of pane: Int, by offset: Int) -> Shot? {
+        position(from: pane, by: offset).map { shots[$0] }
+    }
+
+    private func position(from pane: Int, by offset: Int) -> Int? {
         var position = panes[pane] + offset
         if position == panes[1 - pane] { position += offset }
-        if shots.indices.contains(position) { panes[pane] = position }
+        return shots.indices.contains(position) ? position : nil
     }
 
     private func advance(_ pane: Int) {

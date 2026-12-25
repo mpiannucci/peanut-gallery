@@ -2,7 +2,18 @@ import SwiftUI
 import UIKit
 
 enum CullingCommand {
-    case keep, discard, maybe, undo, toggleZoom, edit
+    case keep, discard, maybe, next, previous, undo, toggleZoom, edit
+
+    /// The swipe that does the same thing.
+    var swipe: DeckSwipe? {
+        switch self {
+        case .keep: .keep
+        case .discard: .discard
+        case .next: .next
+        case .previous: .previous
+        case .maybe, .undo, .toggleZoom, .edit: nil
+        }
+    }
 }
 
 /// Hardware keyboard shortcuts for the culling deck.
@@ -21,11 +32,12 @@ final class KeyCommandView: UIView {
     var perform: (CullingCommand) -> Void = { _ in }
 
     private static let bindings: [(input: String, modifiers: UIKeyModifierFlags, command: CullingCommand)] = [
-        (UIKeyCommand.inputRightArrow, [], .keep),
+        (UIKeyCommand.inputRightArrow, [], .next),
         ("k", [], .keep),
-        (UIKeyCommand.inputLeftArrow, [], .discard),
+        (UIKeyCommand.inputLeftArrow, [], .previous),
         ("x", [], .discard),
-        (UIKeyCommand.inputUpArrow, [], .maybe),
+        (UIKeyCommand.inputUpArrow, [], .keep),
+        (UIKeyCommand.inputDownArrow, [], .discard),
         ("m", [], .maybe),
         ("z", [], .undo),
         ("z", .command, .undo),

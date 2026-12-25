@@ -26,20 +26,18 @@ struct BurstView: View {
         let sharpest = showsSharpness ? BurstGrouper.sharpest(of: shots)?.id : nil
         ZStack {
             Color.black.ignoresSafeArea()
-            DeckCard(
+            CullingKeyCommands { command in
+                if let swipe = command.swipe { _ = act(swipe) }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            SwipeCard(
                 shot: current,
-                source: library.imageSource(for: current),
-                isTop: true,
-                zoomToggle: 0,
-                onTap: {},
+                previous: index > 0 ? shots[index - 1] : nil,
+                next: index + 1 < shots.count ? shots[index + 1] : nil,
                 onZoomChanged: { zoomed in withAnimation(.easeInOut(duration: 0.15)) { isZoomed = zoomed } },
-                onDrag: { _ in },
-                onDragEnded: { end in
-                    guard let end, abs(end.translation.width) > 30 else { return }
-                    move(to: index + (end.translation.width < 0 ? 1 : -1))
-                }
+                onSwipe: act
             )
-            .id(current.id)
             if !isZoomed {
                 VStack(spacing: 0) {
                     header(isSharpest: current.id == sharpest)
@@ -54,6 +52,8 @@ struct BurstView: View {
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
         .sensoryFeedback(.selection, trigger: index)
+        .sensoryFeedback(.impact(flexibility: .rigid, intensity: 0.9), trigger: keepers)
+        .onChange(of: index, initial: true) { prewarmNeighbors() }
         .fullScreenCover(item: $editing) { shot in
             if let source = library.imageSource(for: shot) { EditorView(shot: shot, source: source) }
         }
@@ -114,6 +114,25 @@ struct BurstView: View {
             .fontWeight(.semibold)
         }
         .frame(maxWidth: 560)
+    }
+
+    /// Up and down settle this frame and go on to the next, just like the review deck. Returns
+    /// whether that changed the frame.
+    private func act(_ swipe: DeckSwipe) -> Bool {
+        let start = index
+        switch swipe {
+        case .keep: keepers.insert(current.id)
+        case .discard: keepers.remove(current.id)
+        case .next, .previous: break
+        }
+        isZoomed = false
+        move(to: index + (swipe == .previous ? -1 : 1))
+        return index != start
+    }
+
+    private func prewarmNeighbors() {
+        let nearby = [0, 1, -1, 2].map { index + $0 }.filter(shots.indices.contains).map { shots[$0] }
+        library.images.prewarm(nearby.compactMap(library.imageSource), size: .deck)
     }
 
     private func move(to newIndex: Int) {

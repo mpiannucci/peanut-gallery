@@ -43,38 +43,96 @@ struct CullingTests {
         let shots = makeShots(5)
         let deck = CullingDeck(shots: shots, startingAt: shots[2].id)
         #expect(deck.current === shots[2])
-        #expect(deck.prewarmWindow.map(\.sortOrder) == [2, 3, 4, 1])
+        #expect(deck.prewarmWindow.map(\.sortOrder) == [2, 3, 1, 4, 0])
     }
 
     @Test(arguments: [
-        (200.0, 0.0, 0.0, TriageStatus.kept),       // long slow drag
-        (-200.0, 0.0, 0.0, .discarded),
-        (40.0, 0.0, 1200.0, .kept),                 // quick flick
-        (-40.0, 10.0, -1200.0, .discarded),
-        (40.0, 0.0, 100.0, nil),                    // small accidental drag
-        (10.0, 0.0, 1500.0, nil),                   // twitch
-        (130.0, 300.0, 0.0, nil),                   // mostly vertical
-        (200.0, 0.0, -900.0, nil),                  // flicked back
-    ] as [(Double, Double, Double, TriageStatus?)])
-    func swipeResolution(_ x: Double, _ y: Double, _ velocity: Double, _ expected: TriageStatus?) {
-        let result = SwipeResolver.resolve(
-            translation: CGSize(width: x, height: y), velocity: CGSize(width: velocity, height: 0), width: 400
-        )
-        #expect(result == expected)
+        (0.0, -200.0, 0.0, DeckSwipe.keep),     // long slow drag
+        (0.0, 200.0, 0.0, .discard),
+        (-200.0, 0.0, 0.0, .next),
+        (200.0, 0.0, 0.0, .previous),
+        (10.0, -40.0, -1200.0, .keep),          // quick flick
+        (0.0, 40.0, 1200.0, .discard),
+        (-40.0, 10.0, -1200.0, .next),
+        (40.0, 0.0, 1200.0, .previous),
+        (40.0, 0.0, 100.0, nil),                // small accidental drag
+        (0.0, 10.0, 1500.0, nil),               // twitch
+        (0.0, -200.0, 900.0, nil),              // flicked back
+        (-200.0, 0.0, 900.0, nil),
+    ] as [(Double, Double, Double, DeckSwipe?)])
+    func swipeResolution(_ x: Double, _ y: Double, _ speed: Double, _ expected: DeckSwipe?) throws {
+        let translation = CGSize(width: x, height: y)
+        let axis = try #require(SwipeResolver.axis(of: translation))
+        let velocity = axis == .horizontal ? CGSize(width: speed, height: 0) : CGSize(width: 0, height: speed)
+        #expect(SwipeResolver.resolve(translation: translation, velocity: velocity, axis: axis, width: 400) == expected)
     }
 
-    @Test(arguments: [
-        (0.0, -200.0, 0.0, TriageStatus.maybe),     // long slow pull up
-        (10.0, -40.0, -1200.0, .maybe),             // quick flick up
-        (0.0, -40.0, -100.0, nil),
-        (0.0, -200.0, 900.0, nil),                  // pushed back down
-        (0.0, 300.0, 1500.0, nil),                  // down means nothing
-    ] as [(Double, Double, Double, TriageStatus?)])
-    func swipingUpIsMaybe(_ x: Double, _ y: Double, _ velocity: Double, _ expected: TriageStatus?) {
+    @Test func directionWaitsForRealMovement() {
+        #expect(SwipeResolver.axis(of: .zero) == nil)
+        #expect(SwipeResolver.axis(of: CGSize(width: 1, height: 3)) == nil)
+        #expect(SwipeResolver.axis(of: CGSize(width: 12, height: 3)) == .horizontal)
+        #expect(SwipeResolver.axis(of: CGSize(width: 3, height: -12)) == .vertical)
+    }
+
+    @Test func dragCommitsToOneDirection() {
+        var drag = SwipeDrag()
+        drag.follow(CGSize(width: 0, height: 0), hasPrevious: true, hasNext: true)
+        #expect(drag.offset == .zero)
+        drag.follow(CGSize(width: -20, height: 2), hasPrevious: true, hasNext: true)
+        drag.follow(CGSize(width: -150, height: 220), hasPrevious: true, hasNext: true)
+        #expect(drag.isPaging && drag.offset == CGSize(width: -150, height: 0))
+        #expect(drag.finish((CGSize(width: -150, height: 220), .zero), width: 400) == .next)
+        drag.follow(CGSize(width: 3, height: -90), hasPrevious: true, hasNext: true)
+        #expect(!drag.isPaging, "the next drag chooses afresh")
+        #expect(drag.finish(nil, width: 400) == nil)
+    }
+
+    @Test func compareNeighborsMatchWhereSwipingGoes() {
+        let shots = makeShots(4)
+        let model = CompareModel(shots: shots, startingAt: shots[1].id)
+        #expect(model.panes == [0, 1])
+        #expect(model.neighbor(of: 0, by: 1) === shots[2] && model.neighbor(of: 0, by: -1) == nil)
+        model.step(0, by: 1)
+        #expect(model.shot(in: 0) === shots[2])
+    }
+
+    @Test func repeatingADecisionInCompareDoesNothing() {
+        let model = CompareModel(shots: makeShots(3))
+        model.decide(.kept, in: 0)
+        let panes = model.panes
+        model.decide(.kept, in: 0)
+        #expect(model.panes == panes && model.changes.count == 1)
+        model.undo()
+        #expect(!model.canUndo)
+    }
+
+    @Test func curvedSwipeKeepsTheMeaningItStartedWith() {
         let result = SwipeResolver.resolve(
-            translation: CGSize(width: x, height: y), velocity: CGSize(width: 0, height: velocity), width: 400
+            translation: CGSize(width: -150, height: 220), velocity: .zero, axis: .horizontal, width: 400
         )
-        #expect(result == expected)
+        #expect(result == .next)
+    }
+
+    @Test func pagingDecidesNothingAndStopsAtTheEnds() {
+        let shots = makeShots(3)
+        let deck = CullingDeck(shots: shots)
+        #expect(!deck.move(by: -1))
+        #expect(deck.move(by: 1) && deck.move(by: 1))
+        #expect(deck.current === shots[2] && !deck.canUndo)
+        #expect(deck.move(by: 1) && deck.isFinished)
+        #expect(!deck.move(by: 1))
+        #expect(deck.move(by: -1) && deck.current === shots[2])
+        #expect(shots.allSatisfy { $0.status == .unreviewed })
+    }
+
+    @Test func undoReturnsToTheDecidedShotAfterPagingAway() {
+        let shots = makeShots(5)
+        let deck = CullingDeck(shots: shots, startingAt: shots[1].id)
+        deck.decide(.kept)
+        _ = deck.move(by: 1)
+        _ = deck.move(by: 1)
+        #expect(deck.undo() == .kept)
+        #expect(deck.current === shots[1] && shots[1].status == .unreviewed)
     }
 
     @Test func maybesAreCountedApartAndUndone() {

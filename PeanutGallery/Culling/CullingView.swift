@@ -24,7 +24,7 @@ struct CullingView: View {
     @Environment(PhotoLibrary.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var deck: CullingDeck
-    @State private var drag = CGSize.zero
+    @State private var drag = SwipeDrag()
     @State private var departing: [DepartingCard] = []
     @State private var showsHUD = true
     @State private var isZoomed = false
@@ -48,6 +48,8 @@ struct CullingView: View {
 
     var body: some View {
         GeometryReader { proxy in
+            let insets = proxy.safeAreaInsets
+            let pageWidth = proxy.size.width + insets.leading + insets.trailing + 20
             ZStack {
                 Color.black.ignoresSafeArea()
                 if deck.isFinished {
@@ -60,10 +62,11 @@ struct CullingView: View {
                         onExport: { exit(.exportKeepers) },
                         onPurge: { exit(.purgeDiscarded) },
                         onUndo: { undo(in: proxy.size) },
+                        onPrevious: { page(by: -1, pageWidth: pageWidth) },
                         onClose: { dismiss() }
                     )
                 }
-                cards(in: proxy.size)
+                cards(in: proxy.size, pageWidth: pageWidth)
                 ForEach(departing) { card in
                     DepartingCardView(
                         image: card.image, start: card.start, status: card.status, container: proxy.size
@@ -72,12 +75,12 @@ struct CullingView: View {
                     }
                 }
                 if showsHUD && !isZoomed && !deck.isFinished {
-                    hud(in: proxy.size).transition(.opacity).zIndex(3).accessibilityHidden(!hasSeenTips)
+                    hud(in: proxy.size, pageWidth: pageWidth).transition(.opacity).zIndex(3).accessibilityHidden(!hasSeenTips)
                 }
                 if !hasSeenTips {
                     ReviewTipsView { withAnimation { hasSeenTips = true } }.transition(.opacity).zIndex(4)
                 }
-                CullingKeyCommands { handle($0, in: proxy.size) }
+                CullingKeyCommands { handle($0, in: proxy.size, pageWidth: pageWidth) }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -106,13 +109,33 @@ struct CullingView: View {
 
     // MARK: Cards
 
-    private func cards(in size: CGSize) -> some View {
-        let width = size.width
-        let progress = SwipeResolver.progress(of: drag, width: width)
-        // Keyed by shot, so the waiting card becomes the top card without reloading its image.
-        let visible = [deck.next, deck.current].compactMap { $0 }
-        return ForEach(visible, id: \.id) { shot in
-            let isTop = shot.id == deck.current?.id
+    private struct Card: Identifiable {
+        let shot: Shot
+        /// Pages away from the current photo.
+        let place: Int
+        var id: UUID { shot.id }
+    }
+
+    /// The current photo last, with its neighbors and whichever photo a decision would bring up.
+    private var visibleCards: [Card] {
+        var cards: [Card] = []
+        if let shot = deck.preceding { cards.append(Card(shot: shot, place: -1)) }
+        if let shot = deck.next, shot.id != deck.following?.id { cards.append(Card(shot: shot, place: 2)) }
+        if let shot = deck.following { cards.append(Card(shot: shot, place: 1)) }
+        if let shot = deck.current { cards.append(Card(shot: shot, place: 0)) }
+        return cards
+    }
+
+    private func cards(in size: CGSize, pageWidth: CGFloat) -> some View {
+        let progress = drag.isPaging ? 0 : SwipeResolver.progress(of: drag.offset.height, width: size.width)
+        // Keyed by shot, so a waiting card becomes the top card without reloading its image.
+        return ForEach(visibleCards) { card in
+            let shot = card.shot
+            let isTop = card.place == 0
+            // While paging, neighbors sit alongside. Otherwise the next photo waits underneath.
+            let isBeneath = !drag.isPaging && shot.id == deck.next?.id
+            let pageOffset = isBeneath ? 0 : CGFloat(card.place) * pageWidth
+            let follows = isTop || drag.isPaging
             DeckCard(
                 shot: shot,
                 source: library.imageSource(for: shot),
@@ -123,30 +146,42 @@ struct CullingView: View {
                     guard shot.id == deck.current?.id else { return }
                     withAnimation(.easeInOut(duration: 0.15)) { isZoomed = zoomed }
                 },
-                onDrag: { drag = $0 },
-                onDragEnded: { end in finishDrag(end, width: width) }
+                onDrag: { drag.follow($0, hasPrevious: deck.preceding != nil, hasNext: true) },
+                onDragEnded: { end in finishDrag(end, in: size, pageWidth: pageWidth) }
             )
             .overlay {
-                if isTop, let status = SwipeResolver.direction(of: drag) {
-                    SwipeFeedback(status: status, progress: progress)
+                if isTop, !drag.isPaging, drag.offset.height != 0 {
+                    SwipeFeedback(status: drag.offset.height < 0 ? .kept : .discarded, progress: progress)
                 }
             }
-            .modifier(CardOffset(offset: isTop ? drag : .zero, width: width))
-            .scaleEffect(isTop ? 1 : 0.95 + 0.05 * progress)
+            .offset(x: pageOffset + (follows ? drag.offset.width : 0), y: follows ? drag.offset.height : 0)
+            .scaleEffect(isBeneath ? 0.95 + 0.05 * progress : 1)
             .allowsHitTesting(isTop)
             .accessibilityHidden(!isTop || !hasSeenTips)
             .zIndex(isTop ? 1 : 0)
         }
     }
 
-    private func finishDrag(_ end: (translation: CGSize, velocity: CGSize)?, width: CGFloat) {
-        if let end, let status = SwipeResolver.resolve(
-            translation: end.translation, velocity: end.velocity, width: width
-        ) {
-            decide(status)
-        } else {
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { drag = .zero }
+    private func finishDrag(_ end: (translation: CGSize, velocity: CGSize)?, in size: CGSize, pageWidth: CGFloat) {
+        switch drag.finish(end, width: size.width) {
+        case .keep: decide(.kept)
+        case .discard: decide(.discarded)
+        case .next: page(by: 1, pageWidth: pageWidth)
+        case .previous: page(by: -1, pageWidth: pageWidth)
+        case nil: settle()
         }
+    }
+
+    private func settle() {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { drag.offset = .zero }
+    }
+
+    /// Changes photo at once and slides the cards the rest of the way, so quick swipes never wait.
+    private func page(by offset: Int, pageWidth: CGFloat) {
+        guard deck.move(by: offset) else { return settle() }
+        isZoomed = false
+        drag.shift(by: offset, pageWidth: pageWidth)
+        withAnimation(.snappy(duration: 0.25)) { drag.offset = .zero }
     }
 
     /// Advances immediately and lets the old card fly off on its own, so culling speed is never
@@ -154,8 +189,8 @@ struct CullingView: View {
     private func decide(_ status: TriageStatus) {
         guard let shot = deck.current else { return }
         let image = library.images.cached(shot.id, size: .deck) ?? library.images.cached(shot.id, size: .grid)
-        departing.append(DepartingCard(image: image, start: drag, status: status))
-        drag = .zero
+        departing.append(DepartingCard(image: image, start: drag.offset, status: status))
+        drag = SwipeDrag()
         isZoomed = false
         deck.decide(status)
         switch status {
@@ -168,10 +203,11 @@ struct CullingView: View {
     private func undo(in size: CGSize) {
         guard let undone = deck.undo() else { return }
         undoCount += 1
+        drag.isPaging = false
         isZoomed = false
         guard !deck.isFinished else { return }
-        drag = undone.exit(in: size)
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { drag = .zero }
+        drag.offset = undone.exit(in: size)
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { drag.offset = .zero }
     }
 
     /// Shows the current photo against the ones taken around it.
@@ -197,7 +233,7 @@ struct CullingView: View {
 
     // MARK: HUD
 
-    private func hud(in size: CGSize) -> some View {
+    private func hud(in size: CGSize, pageWidth: CGFloat) -> some View {
         VStack {
             HStack(spacing: 12) {
                 Button { dismiss() } label: {
@@ -213,6 +249,13 @@ struct CullingView: View {
                     .padding(.horizontal, 12).frame(height: 44)
                     .background(.ultraThinMaterial, in: .capsule)
                     .accessibilityLabel("Photo \(deck.index + 1) of \(deck.shots.count)")
+                    .accessibilityAdjustableAction { direction in
+                        switch direction {
+                        case .increment: if deck.following != nil { page(by: 1, pageWidth: pageWidth) }
+                        case .decrement: page(by: -1, pageWidth: pageWidth)
+                        @unknown default: break
+                        }
+                    }
             }
             HStack(spacing: 10) {
                 if groupsBursts, let burst = deck.currentBurst, let shot = deck.current {
@@ -274,12 +317,14 @@ struct CullingView: View {
         .shadow(color: .black, radius: 4)
     }
 
-    private func handle(_ command: CullingCommand, in size: CGSize) {
+    private func handle(_ command: CullingCommand, in size: CGSize, pageWidth: CGFloat) {
         guard hasSeenTips else { return }
         switch command {
         case .keep: decide(.kept)
         case .discard: decide(.discarded)
         case .maybe: decide(.maybe)
+        case .next: page(by: 1, pageWidth: pageWidth)
+        case .previous: page(by: -1, pageWidth: pageWidth)
         case .undo: undo(in: size)
         case .edit: editing = deck.current
         case .toggleZoom: if !deck.isFinished { zoomToggle += 1 }
@@ -315,6 +360,7 @@ struct DeckCard: View {
                 fullResolution: fullResolution,
                 pixelWidth: shot.pixelWidth.map { Int(Double($0) * (source?.recipe?.crop?.width ?? 1)) },
                 zoomToggle: zoomToggle,
+                isActive: isTop,
                 link: link,
                 onTap: onTap,
                 onZoomChanged: {
@@ -346,41 +392,28 @@ struct DeckCard: View {
             preview = await library.images.preview(for: source, size: .deck)
             didFail = preview == nil
         }
-        .task(id: isZoomed) {
-            // With two photos on screen, hold their full-size versions only while they're needed.
-            if !isZoomed, link != nil { fullResolution = nil }
-            guard isZoomed, fullResolution == nil, let source else { return }
+        .task(id: isZoomed && isTop) {
+            // Several photos stay loaded, so hold full-size versions only while they're needed.
+            if !isTop || (!isZoomed && link != nil) { fullResolution = nil }
+            guard isZoomed, isTop, fullResolution == nil, let source else { return }
             let image = await library.images.fullResolution(for: source)
             if !Task.isCancelled { fullResolution = image ?? preview }
         }
     }
 }
 
-/// Slides a card sideways with a slight tilt, as if turned from below, or straight up.
-private struct CardOffset: ViewModifier {
-    let offset: CGSize
-    let width: CGFloat
-
-    func body(content: Content) -> some View {
-        // Follows the finger fully when pulled up, and only loosely when pulled sideways.
-        let up = max(0, -offset.height)
-        let follow = up > 0 ? 0.4 + 0.6 * up / (up + abs(offset.width)) : 0.4
-        content
-            .rotationEffect(.degrees(Double(offset.width / max(width, 1)) * 8), anchor: .bottom)
-            .offset(x: offset.width, y: offset.height * follow)
-    }
-}
-
 /// Edge glow and badge showing what letting go would do.
-private struct SwipeFeedback: View {
+struct SwipeFeedback: View {
     let status: TriageStatus
     let progress: CGFloat
+    /// Full-screen cards keep the badge clear of the controls on top of them.
+    var isFullScreen = true
 
     var body: some View {
         let (title, alignment, start, end): (LocalizedStringKey, Alignment, UnitPoint, UnitPoint) = switch status {
-        case .kept: ("Keep", .leading, .leading, UnitPoint(x: 0.3, y: 0.5))
-        case .maybe: ("Maybe", .bottom, .bottom, UnitPoint(x: 0.5, y: 0.7))
-        case .discarded, .unreviewed: ("Discard", .trailing, .trailing, UnitPoint(x: 0.7, y: 0.5))
+        case .kept: ("Keep", .bottom, .bottom, UnitPoint(x: 0.5, y: 0.7))
+        case .maybe: ("Maybe", .trailing, .trailing, UnitPoint(x: 0.7, y: 0.5))
+        case .discarded, .unreviewed: ("Discard", .top, .top, UnitPoint(x: 0.5, y: 0.3))
         }
         ZStack(alignment: alignment) {
             LinearGradient(colors: [status.color.opacity(0.45), .clear], startPoint: start, endPoint: end)
@@ -390,7 +423,8 @@ private struct SwipeFeedback: View {
                 .background(status.color, in: .capsule)
                 .foregroundStyle(.black)
                 .padding(24)
-                .padding(.bottom, status == .maybe ? 110 : 0)
+                .padding(.bottom, isFullScreen && status == .kept ? 110 : 0)
+                .padding(.top, isFullScreen && status == .discarded ? 60 : 0)
         }
         .opacity(progress)
         .ignoresSafeArea()
@@ -399,23 +433,24 @@ private struct SwipeFeedback: View {
     }
 }
 
-private extension TriageStatus {
+extension TriageStatus {
     /// Where a card goes once it is given this status.
     func exit(in size: CGSize) -> CGSize {
         switch self {
-        case .kept: CGSize(width: size.width * 1.3, height: 0)
-        case .discarded: CGSize(width: -size.width * 1.3, height: 0)
-        case .maybe: CGSize(width: 0, height: -size.height * 1.3)
+        case .kept: CGSize(width: 0, height: -size.height * 1.3)
+        case .discarded: CGSize(width: 0, height: size.height * 1.3)
+        case .maybe: CGSize(width: -size.width * 1.3, height: 0)
         case .unreviewed: .zero
         }
     }
 }
 
-private struct DepartingCardView: View {
+struct DepartingCardView: View {
     let image: CGImage?
     let start: CGSize
     let status: TriageStatus
     let container: CGSize
+    var isFullScreen = true
     let onFinished: () -> Void
     @State private var hasLeft = false
 
@@ -429,8 +464,8 @@ private struct DepartingCardView: View {
             }
         }
         .ignoresSafeArea()
-        .overlay { SwipeFeedback(status: status, progress: 1) }
-        .modifier(CardOffset(offset: hasLeft ? end : start, width: container.width))
+        .overlay { SwipeFeedback(status: status, progress: 1, isFullScreen: isFullScreen) }
+        .offset(hasLeft ? end : start)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .zIndex(2)

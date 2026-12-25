@@ -9,6 +9,7 @@ struct DeckSummaryView: View {
     let onExport: () -> Void
     let onPurge: () -> Void
     let onUndo: () -> Void
+    let onPrevious: () -> Void
     let onClose: () -> Void
 
     var body: some View {
@@ -45,10 +46,11 @@ struct DeckSummaryView: View {
                         button(metrics.discardedFileCount > 0 ? "Delete Discarded" : "Remove Discarded", "trash", onPurge).buttonStyle(.bordered).tint(.discard)
                     }
                     button("Back to Session", "square.grid.2x2", onClose).buttonStyle(.bordered).tint(.white)
-                    if canUndo {
-                        Button("Undo Last", systemImage: "arrow.uturn.backward", action: onUndo)
-                            .tint(.white).padding(.top, 8)
+                    HStack(spacing: 28) {
+                        Button("Last Photo", systemImage: "chevron.left", action: onPrevious)
+                        if canUndo { Button("Undo Last", systemImage: "arrow.uturn.backward", action: onUndo) }
                     }
+                    .tint(.white).padding(.top, 8)
                 }
                 .frame(maxWidth: 360)
             }
@@ -58,6 +60,9 @@ struct DeckSummaryView: View {
         .defaultScrollAnchor(.center, for: .alignment)
         .scrollBounceBehavior(.basedOnSize)
         .foregroundStyle(.white)
+        .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { drag in
+            if drag.translation.width > 60, abs(drag.translation.height) < drag.translation.width { onPrevious() }
+        })
     }
 
     /// Steps back while there are maybes to settle first.

@@ -214,7 +214,7 @@ struct SessionView: View {
     @ViewBuilder private var emptyFilter: some View {
         switch filter {
         case .unreviewed: ContentUnavailableView("All Reviewed", systemImage: "checkmark.circle")
-        case .maybe: ContentUnavailableView("No Maybes", systemImage: "questionmark.circle", description: Text("Swipe up while reviewing to set a photo aside."))
+        case .maybe: ContentUnavailableView("No Maybes", systemImage: "questionmark.circle", description: Text("Tap ? while reviewing to set a photo aside."))
         case .kept: ContentUnavailableView("Nothing Kept Yet", systemImage: "checkmark.circle")
         case .discarded: ContentUnavailableView("Nothing Discarded", systemImage: "trash")
         case .all: ContentUnavailableView("No Photos", systemImage: "photo")

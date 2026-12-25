@@ -2,17 +2,18 @@ import SwiftUI
 
 /// Shown over the deck the first time it opens.
 struct ReviewTipsView: View {
-    /// Renamed when a new gesture is added, so everyone sees the tips once more.
-    static let seenKey = "hasSeenReviewTipsWithMaybe"
+    /// Renamed when the gestures change, so everyone sees the tips once more.
+    static let seenKey = "hasSeenReviewTipsWithPaging"
     let onDone: () -> Void
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 Text("Pick your favorites").font(.largeTitle.bold())
-                tip("arrow.right", .keep, "Swipe right to keep", "Export your keepers whenever you’re ready.")
-                tip("arrow.left", .discard, "Swipe left to discard", "Nothing is deleted yet, and Undo takes you back.")
-                tip("arrow.up", .sunshine, "Swipe up for maybe", "Not sure yet? Compare your maybes side by side later.")
+                tip("arrow.left.arrow.right", .sunshine, "Swipe sideways to browse", "Look ahead or go back without deciding.")
+                tip("arrow.up", .keep, "Swipe up to keep", "Export your keepers whenever you’re ready.")
+                tip("arrow.down", .discard, "Swipe down to discard", "Nothing is deleted yet, and Undo takes you back.")
+                tip("questionmark", .sunshine, "Tap ? for maybe", "Not sure yet? Compare your maybes side by side later.")
                 tip("plus.magnifyingglass", .sunshine, "Double-tap to check focus", "Zooms to full size. Pinch works too.")
                 tip("slider.horizontal.3", .sunshine, "Edit as you go", "Your original file never changes.")
                 Button(action: onDone) { Text("Start Reviewing").frame(maxWidth: .infinity) }

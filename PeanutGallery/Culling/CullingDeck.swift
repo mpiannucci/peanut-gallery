@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
 
 /// The ordered queue being culled, with multi-step undo.
 ///
@@ -28,6 +29,10 @@ final class CullingDeck {
     }
 
     var current: Shot? { shots.indices.contains(index) ? shots[index] : nil }
+    /// The neighbors to page to, decided or not.
+    var preceding: Shot? { shots.indices.contains(index - 1) ? shots[index - 1] : nil }
+    var following: Shot? { shots.indices.contains(index + 1) ? shots[index + 1] : nil }
+    /// The shot that comes up once the current one is decided.
     var next: Shot? {
         let position = position(after: index)
         return shots.indices.contains(position) ? shots[position] : nil
@@ -37,7 +42,14 @@ final class CullingDeck {
 
     /// The current shot plus those worth decoding ahead of time, most urgent first.
     var prewarmWindow: [Shot] {
-        [0, 1, 2, 3, -1].map { index + $0 }.filter(shots.indices.contains).map { shots[$0] }
+        [0, 1, -1, 2, 3, -2].map { index + $0 }.filter(shots.indices.contains).map { shots[$0] }
+    }
+
+    /// Pages by one without deciding anything. Paging past the last shot finishes the deck.
+    func move(by offset: Int) -> Bool {
+        guard (0...shots.count).contains(index + offset) else { return false }
+        index += offset
+        return true
     }
 
     func decide(_ status: TriageStatus) {
@@ -94,12 +106,22 @@ final class CullingDeck {
     }
 }
 
-/// Turns the end of a drag into a decision.
+enum DeckSwipe {
+    case keep, discard, next, previous
+}
+
+/// Turns the end of a drag into an action: up keeps, down discards, sideways pages.
 enum SwipeResolver {
-    static func resolve(translation: CGSize, velocity: CGSize, width: CGFloat) -> TriageStatus? {
-        guard let direction = direction(of: translation) else { return nil }
-        let distance = direction == .maybe ? translation.height : translation.width
-        let speed = direction == .maybe ? velocity.height : velocity.width
+    /// `nil` until the finger has moved far enough to tell; a drag begins with no movement at all.
+    static func axis(of translation: CGSize) -> Axis? {
+        guard hypot(translation.width, translation.height) >= 8 else { return nil }
+        return abs(translation.width) > abs(translation.height) ? .horizontal : .vertical
+    }
+
+    /// `axis` is the one the drag started along, so a curved swipe can't change its meaning.
+    static func resolve(translation: CGSize, velocity: CGSize, axis: Axis, width: CGFloat) -> DeckSwipe? {
+        let distance = axis == .vertical ? translation.height : translation.width
+        let speed = axis == .vertical ? velocity.height : velocity.width
 
         // A flick back toward the centre means the user changed their mind.
         let isReversing = speed * distance < 0 && abs(speed) > 200
@@ -107,20 +129,52 @@ enum SwipeResolver {
 
         let isFlick = abs(distance) > 24 && abs(speed) > 600
         let isLongDrag = abs(distance) > threshold(width: width)
-        return isFlick || isLongDrag ? direction : nil
+        guard isFlick || isLongDrag else { return nil }
+        return switch axis {
+        case .vertical: distance < 0 ? .keep : .discard
+        case .horizontal: distance < 0 ? .next : .previous
+        }
     }
 
-    /// Right keeps, left discards and up is a maybe. Dragging down means nothing.
-    static func direction(of translation: CGSize) -> TriageStatus? {
-        if abs(translation.width) > abs(translation.height) { return translation.width > 0 ? .kept : .discarded }
-        return translation.height < 0 ? .maybe : nil
-    }
-
-    /// How close a drag is to counting, from 0 to 1.
-    static func progress(of translation: CGSize, width: CGFloat) -> CGFloat {
-        guard direction(of: translation) != nil else { return 0 }
-        return min(1, max(abs(translation.width), abs(translation.height)) / threshold(width: width))
+    /// How close a vertical pull is to counting, from 0 to 1.
+    static func progress(of height: CGFloat, width: CGFloat) -> CGFloat {
+        min(1, abs(height) / threshold(width: width))
     }
 
     static func threshold(width: CGFloat) -> CGFloat { min(width * 0.28, 180) }
+}
+
+/// A drag in progress. It commits to paging or deciding once its direction is clear, then follows
+/// the finger along that axis.
+struct SwipeDrag {
+    var offset = CGSize.zero
+    /// Whether photos sit side by side to page through, rather than stacked to decide on.
+    var isPaging = false
+    private var axis: Axis?
+
+    mutating func follow(_ translation: CGSize, hasPrevious: Bool, hasNext: Bool) {
+        guard let axis = axis ?? SwipeResolver.axis(of: translation) else { return }
+        self.axis = axis
+        isPaging = axis == .horizontal
+        if isPaging {
+            let canPage = translation.width > 0 ? hasPrevious : hasNext
+            offset = CGSize(width: translation.width * (canPage ? 1 : 0.3), height: 0)
+        } else {
+            offset = CGSize(width: translation.width * 0.3, height: translation.height)
+        }
+    }
+
+    /// `end` is `nil` when the drag was interrupted.
+    mutating func finish(_ end: (translation: CGSize, velocity: CGSize)?, width: CGFloat) -> DeckSwipe? {
+        defer { axis = nil }
+        guard let end, let axis = axis ?? SwipeResolver.axis(of: end.translation) else { return nil }
+        return SwipeResolver.resolve(translation: end.translation, velocity: end.velocity, axis: axis, width: width)
+    }
+
+    /// Call right after changing photo: every card moved one place over, so this leaves them where
+    /// they were, ready to slide the rest of the way.
+    mutating func shift(by pages: Int, pageWidth: CGFloat) {
+        isPaging = true
+        offset = CGSize(width: offset.width + CGFloat(pages) * pageWidth, height: 0)
+    }
 }
